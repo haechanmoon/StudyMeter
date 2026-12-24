@@ -16,7 +16,7 @@ def call(folder, name, **arguments):
     r = talk(folder, [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}])[0]["result"]
     text = r["content"][0]["text"]
     return (text, True) if r.get("isError") else (json.loads(text), False)
-def rec(time, category, title="3Sum - LeetCode"):
+def rec(time, category, title="Coin Change - LeetCode"):
     return {"time": time, "category": category, "app": "Chrome", "title": title, "reason": ""}
 with tempfile.TemporaryDirectory() as d:
     records = [rec("00:00", "study"), rec("23:58", "study"), rec("23:59", "study"), rec("00:01", "distract", "cats\n- YouTube"), rec("00:05", "study"), rec("00:06", "away", "")]

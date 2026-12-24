@@ -21,7 +21,7 @@ func image(_ text: String) -> CGImage {
     return picture.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 }
 
-check("LeetCode is study", category("Google Chrome", "3Sum - LeetCode") == .study)
+check("LeetCode is study", category("Google Chrome", "Coin Change - LeetCode") == .study)
 check("Plain YouTube is distraction", category("Google Chrome", "funny cats - YouTube") == .distract)
 check("YouTube lecture is study", category("Google Chrome", "Binary Tree 강의 - YouTube") == .study)
 check("Decomposed Korean matches", category("Preview", "백준 문제".decomposedStringWithCanonicalMapping) == .study)
@@ -29,7 +29,7 @@ check("KakaoTalk is distraction", category("카카오톡", "친구") == .distrac
 check("IntelliJ is study", category("IntelliJ IDEA", "Main.java") == .study)
 check("Unknown page is undecided", category("Safari", "날씨") == nil)
 check("Notification count removed", Classifier.cleanTitle("(12) cats - YouTube") == "cats - YouTube")
-check("Problem number kept", Classifier.cleanTitle("15. 3Sum") == "15. 3Sum")
+check("Problem number kept", Classifier.cleanTitle("322. Coin Change") == "322. Coin Change")
 
 var fixed = Rules.standard
 fixed.corrections[Classifier.correctionKey(app: "Safari", title: "날씨")] = .study
