@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>루틴 지킴이</title>
+<meta name="claude:search" content="개인 공부 기록 대시보드. 컴퓨터에서 자동으로 잰 공부 시간과 하루 세 번의 중간점검이 쌓이고, 한 일과 계획, 컴퓨터 밖에서 한 공부를 직접 적는다. 하루 순공 시간과 타임라인, 습관 달성, 주간 순공 그래프, 회고를 보여준다. 애플 피트니스 링처럼 큼직한 숫자와 링으로 그린 학습 트래커이자 뽀모도로 일지 같은 페이지.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f7,#000);--card:light-dark(#fff,#1c1c1e);--ink:light-dark(#1d1d1f,#f5f5f7);--sub:light-dark(#6e6e73,#98989d);--line:light-dark(#e5e5ea,#2c2c2e);--red:#fa114f;--green:#30d158;--blue:#0a84ff;--orange:#ff9f0a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo","Pretendard",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+main{max-width:1100px;margin:0 auto;padding:28px 18px 60px}
+h1,h2{margin:0;letter-spacing:-.02em;line-height:1.1}
+h2{font-size:24px;margin-bottom:14px}
+.card{background:var(--card);border-radius:22px;padding:22px}
+.sub{color:var(--sub);font-size:14px}
+button,input,select{font:inherit;font-size:16px}[hidden]{display:none!important}
+button{border:0;border-radius:999px;padding:11px 18px;min-height:44px;cursor:pointer;background:var(--line);color:var(--ink);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.top h1{font-size:40px}
+.nav{display:flex;gap:8px;align-items:center}
+.nav button{padding:8px 14px;min-width:44px}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}}
+.rings{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.rings svg{width:min(230px,60vw);height:auto;flex:none}
+.stats{display:grid;gap:14px;flex:1 1 180px}
+.stat b{display:block;font-size:40px;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.stat span{font-size:14px;color:var(--sub)}
+.stat i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.quick{display:grid;gap:12px;align-content:start}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.facts div{background:var(--bg);border-radius:14px;padding:10px 12px}
+.facts span{display:block;font-size:13px;color:var(--sub)}
+.facts b{font-size:18px;font-variant-numeric:tabular-nums}
+.add{display:flex;flex-wrap:wrap;gap:8px}
+.add #addi{flex:1 1 180px}.add #addm{width:88px}
+.add input,.add select{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:14px;padding:11px 14px;min-height:44px}
+.status{font-size:15px;font-weight:600}
+.status.on{color:var(--green)}.status.off{color:var(--sub)}
+</style>
+<div class="top">
+  <div><div class="sub" id="dlabel"></div><h1>루틴 지킴이</h1></div>
+  <div class="nav"><button id="prev" aria-label="이전 날">‹</button><button id="today">오늘</button><button id="next" aria-label="다음 날">›</button></div>
+</div>
+
+<section class="hero">
+  <div class="card rings">
+    <svg id="ring" viewBox="0 0 200 200" role="img" aria-label="오늘의 링"></svg>
+    <div class="stats">
+      <div class="stat"><span><i style="background:var(--red)"></i>순공 시간</span><b id="sFocus">–</b><span id="sGoal"></span></div>
+      <div class="stat"><span><i style="background:var(--green)"></i>습관 달성</span><b id="sHabit">–</b></div>
+      <div class="stat"><span><i style="background:var(--blue)"></i>첫 착석</span><b id="sSeat">–</b><span id="sSeatNote"></span></div>
+    </div>
+  </div>
+  <div class="card quick">
+    <div class="status off" id="state">기록 불러오는 중…</div>
+    <div class="facts">
+      <div><span>책상에 있던 시간</span><b id="fDesk">–</b></div>
+      <div><span>딴짓</span><b id="fSlack">–</b></div>
+      <div><span>애매함</span><b id="fUnclear">–</b></div>
+    </div>
+    <div class="sub" id="fMore"></div>
+    <form class="add" id="addf">
+      <select id="kind" aria-label="기록 종류"><option value="log">한 일</option><option value="note">계획·메모</option><option value="offline">맥 밖 공부</option></select>
+      <input id="addi" placeholder="예: CS 3문제 끝" autocomplete="off" aria-label="내용">
+      <input id="addm" type="number" min="1" max="900" inputmode="numeric" placeholder="분" aria-label="공부한 분" hidden>
+      <button>추가</button>
+    </form>
+    <div class="sub">착석과 공부 시간은 StudyMeter가 자동으로 재. 종이나 스카에서 한 공부만 "맥 밖 공부"로 적으면 순공에 더해져.</div>
+  </div>
+</section>
+
+<style>
+.ck{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.ck li{background:var(--bg);border-radius:16px;padding:14px 16px}
+.ck time{display:block;font-size:13px;color:var(--sub);font-weight:600;margin-bottom:4px;font-variant-numeric:tabular-nums}
+.ck p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}
+.ck .empty{background:none;padding:0}
+</style>
+<section class="card" style="margin-bottom:16px"><h2>중간점검</h2><ul class="ck" id="ck"></ul></section>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:grid;grid-template-columns:52px 14px minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.tl li:last-child{border:0}
+.tl time{font-variant-numeric:tabular-nums;color:var(--sub);font-size:14px}
+.tl .dot{width:10px;height:10px;border-radius:50%;align-self:center}
+.tl .k{font-weight:600;margin-right:6px}
+.tl button{background:none;color:var(--sub);font-weight:400;font-size:14px;padding:0 8px}
+.tl button.sure{color:var(--red);font-weight:700}
+.empty{color:var(--sub);padding:10px 0}
+.hb{display:grid;gap:8px}
+.hb label{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;background:var(--bg);min-height:44px;cursor:pointer}
+.hb input{width:22px;height:22px;accent-color:var(--green);flex:none}
+</style>
+<section class="two">
+  <div class="card"><h2>타임라인</h2><ul class="tl" id="tl"></ul></div>
+  <div class="card"><h2>오늘의 습관</h2><div class="hb" id="hb"></div></div>
+</section>
+
+<style>
+.bars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;align-items:end;height:200px;margin-top:6px}
+.bar{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px}
+.bar div{width:100%;max-width:46px;border-radius:10px 10px 4px 4px;background:var(--red);min-height:4px}
+.bar.miss div{background:var(--line)}
+.bar em{font-style:normal;font-size:13px;color:var(--sub)}
+.bar strong{font-size:13px;font-variant-numeric:tabular-nums}
+.bar.sel em{color:var(--ink);font-weight:700}
+.goalrow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.big{font-size:32px;font-weight:700;letter-spacing:-.02em}
+</style>
+<section class="card" style="margin-bottom:16px">
+  <div class="goalrow"><h2>최근 7일 순공</h2><div><span class="big" id="wkTotal">–</span> <span class="sub" id="wkAvg"></span></div></div>
+  <div class="bars" id="bars"></div>
+</section>
+
+<style>
+.grid{overflow-x:auto}
+.grid table{border-collapse:separate;border-spacing:4px;font-size:13px}
+.grid th{font-weight:500;color:var(--sub);white-space:nowrap;text-align:left;padding-right:8px}
+.grid td{width:26px;height:26px;border-radius:7px;background:var(--line);text-align:center;font-size:11px;color:var(--sub)}
+.grid td.y{background:var(--green)}
+.grid thead th{text-align:center;padding:0}
+</style>
+<section class="card" style="margin-bottom:16px">
+  <h2>습관 14일</h2>
+  <div class="grid"><table id="grid"></table></div>
+</section>
+
+<style>
+.rv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:760px){.rv{grid-template-columns:minmax(0,1fr)}}
+.rv div{background:var(--bg);border-radius:16px;padding:14px 16px}
+.rv b{display:block;font-size:13px;color:var(--sub);font-weight:600;margin-bottom:4px}
+.rv p{margin:0;white-space:pre-wrap}
+.rv .score{font-size:36px;font-weight:700}
+</style>
+<section class="card">
+  <h2>하루 마감 · Claude의 평가</h2>
+  <div class="rv">
+    <div><b>잘한 점</b><p id="rGood">–</p></div>
+    <div><b>고칠 점</b><p id="rFix">–</p></div>
+    <div><b>점수</b><p class="score" id="rScore">–</p><p class="sub" id="rNote"></p></div>
+  </div>
+</section>
+
+</main>
+<script>
+{
+const HABITS=[["cs","CS 문제 풀기"],["morning","아침밥·영양제·계획"],["seat","08:45 착석"],["coding","코테 1문제"],["eng","영어 공부"],["retro","회고"],["sleep","23:30 전 취침"]];
+const KIND={seat:["착석","var(--green)"],leave:["이탈","var(--orange)"],back:["복귀","var(--blue)"],end:["종료","var(--ink)"],log:["","var(--sub)"],slack:["딴짓","var(--red)"],note:["메모","var(--sub)"],offline:["맥 밖 공부","var(--red)"]};
+const START=5; // 하루는 새벽 5시에 바뀐다. StudyMeter와 같다.
+const DEF_GOAL=480;
+const pad=n=>String(n).padStart(2,"0");
+const ymd=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const parse=s=>{const[a,b,c]=s.split("-").map(Number);return new Date(a,b-1,c)};
+const addDays=(s,n)=>{const d=parse(s);d.setDate(d.getDate()+n);return ymd(d)};
+const hm=m=>{m=Math.max(0,Math.round(m));return Math.floor(m/60)+"시간 "+pad(m%60)+"분"};
+const hmShort=m=>{m=Math.max(0,Math.round(m));return Math.floor(m/60)+":"+pad(m%60)};
+const toMin=t=>{const[a,b]=String(t||"0:0").split(":").map(Number);return a*60+(b||0)};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today=()=>ymd(new Date(Date.now()-START*3600e3));
+const pos=t=>(toMin(t)-START*60+1440)%1440;
+const SEAT=pos("08:45");
+const byTime=doc=>(doc?.events||[]).map((e,i)=>({...e,i})).sort((a,b)=>pos(a.t)-pos(b.t));
+const num=v=>Math.max(0,Number(v)||0);
+const WD="일월화수목금토";
+let days={},sel=today(),lastToday=sel,sure=-1,db=null,loaded=false,settings={goalMin:DEF_GOAL};
+
+// 측정값이 있으면 그것을 쓰고, 없는 옛날 기록은 착석·이탈 보고로 계산한다.
+function focus(doc){
+  const ev=byTime(doc),m=doc?.meter;
+  let on=null,sum=0,slack=0,offline=0;
+  for(const e of ev){
+    if(e.type==="seat"||e.type==="back"){if(on===null)on=pos(e.t)}
+    else if((e.type==="leave"||e.type==="end")&&on!==null){sum+=pos(e.t)-on;on=null}
+    else if(e.type==="slack")slack+=num(e.min);
+    else if(e.type==="offline")offline+=num(e.min);
+  }
+  const firsts=[ev.find(e=>e.type==="seat")?.t,m?.first].filter(Boolean).sort((a,b)=>pos(a)-pos(b));
+  return{min:(m?num(m.study):Math.max(0,sum-slack))+offline,offline,first:firsts[0]||null};
+}
+function habitRate(doc){const h=doc?.habits||{};const n=HABITS.filter(([k])=>h[k]).length;return n/HABITS.length}
+
+function arc(r,p,c){const C=2*Math.PI*r;const v=Math.min(p,1);return`<circle cx="100" cy="100" r="${r}" fill="none" stroke="${c}" stroke-opacity=".18" stroke-width="18"/><circle cx="100" cy="100" r="${r}" fill="none" stroke="${c}" stroke-width="18" stroke-linecap="round" stroke-dasharray="${C*v} ${C}" transform="rotate(-90 100 100)"/>`}
+
+function render(){
+  const doc=days[sel]||{};const f=focus(doc),m=doc.meter;const goal=settings.goalMin||DEF_GOAL;
+  const d=parse(sel);
+  document.getElementById("dlabel").textContent=`${d.getMonth()+1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일${sel===today()?" · 오늘":""}`;
+  const late=f.first?pos(f.first)-SEAT:0;
+  const seatOk=f.first?Math.max(0,1-Math.max(0,late)/120):0;
+  document.getElementById("ring").innerHTML=arc(80,f.min/goal,"var(--red)")+arc(58,habitRate(doc),"var(--green)")+arc(36,seatOk,"var(--blue)");
+  document.getElementById("sFocus").textContent=hm(f.min);
+  document.getElementById("sGoal").textContent=`목표 ${hmShort(goal)} 중 ${Math.round(f.min/goal*100)}%${f.offline?` · 맥 밖 ${f.offline}분 포함`:""}`;
+  document.getElementById("sHabit").textContent=`${HABITS.filter(([k])=>doc.habits?.[k]).length} / ${HABITS.length}`;
+  document.getElementById("sSeat").textContent=f.first||"–";
+  document.getElementById("sSeatNote").textContent=f.first?(late<=0?"08:45 이내 착석":`08:45보다 ${late>=60?hm(late):late+"분"} 늦음`):"아직 착석 전";
+  const st=document.getElementById("state");
+  if(!loaded){st.textContent=db?"기록 불러오는 중…":"이 화면에서는 저장소에 연결할 수 없어. claude.ai에서 열어줘.";st.className="status off"}
+  else{st.textContent=m?`● ${m.updated||""}까지 자동으로 쟀어`:sel===today()?"아직 측정값이 없어. 1시, 6시, 11시 점검 때 채워져.":"자동 측정이 없는 날이야.";st.className="status "+(m?"on":"off")}
+  document.getElementById("fDesk").textContent=m?hmShort(num(m.desk)):"–";
+  document.getElementById("fSlack").textContent=m?hmShort(num(m.distract)):"–";
+  document.getElementById("fUnclear").textContent=m?hmShort(num(m.unclear)):"–";
+  const more=[];
+  if(m?.longest)more.push(`가장 길게 집중: ${m.longest.start}~${m.longest.end} (${num(m.longest.minutes)}분)`);
+  if(m?.top?.length)more.push("많이 한 공부: "+m.top.slice(0,3).map(x=>`${x.name} ${num(x.minutes)}분`).join(", "));
+  document.getElementById("fMore").textContent=more.join(" · ");
+  const ck=[...(doc.checkins||[])].sort((a,b)=>pos(b.t)-pos(a.t));
+  document.getElementById("ck").innerHTML=ck.length?ck.map(c=>`<li><time>${esc(c.t)}</time><p>${esc(c.text)}</p></li>`).join(""):`<li class="empty">${sel===today()?"아직 점검 전이야. 1시, 6시, 11시쯤 Claude가 적어 둬.":"이 날은 점검 기록이 없어."}</li>`;
+
+  const ev=byTime(doc);
+  document.getElementById("tl").innerHTML=ev.length?ev.map(e=>{const k=KIND[e.type]||KIND.log;return`<li><time>${esc(e.t)}</time><span class="dot" style="background:${k[1]}"></span><span>${k[0]?`<span class="k">${k[0]}</span>`:""}${esc(e.text||"")}${(e.type==="slack"||e.type==="offline")&&e.min?` <span class="sub">(${esc(e.min)}분)</span>`:""}</span><button data-i="${e.i}" class="${sure===e.i?"sure":""}">${sure===e.i?"정말 지우기":"지우기"}</button></li>`}).join(""):`<li class="empty" style="display:block">아직 적은 게 없어. 오늘 계획부터 적어 봐.</li>`;
+
+  document.getElementById("hb").innerHTML=HABITS.map(([k,l])=>`<label><input type="checkbox" data-h="${k}" ${doc.habits?.[k]?"checked":""}>${l}</label>`).join("");
+
+  const wk=[...Array(7)].map((_,i)=>addDays(sel,i-6));
+  const mins=wk.map(x=>focus(days[x]).min);const mx=Math.max(goal,...mins);
+  document.getElementById("bars").innerHTML=wk.map((x,i)=>{const dd=parse(x);return`<div class="bar${mins[i]===0?" miss":""}${x===sel?" sel":""}"><strong>${mins[i]?hmShort(mins[i]):""}</strong><div style="height:${Math.max(2,mins[i]/mx*150)}px"></div><em>${WD[dd.getDay()]}</em></div>`}).join("");
+  const tot=mins.reduce((a,b)=>a+b,0);
+  document.getElementById("wkTotal").textContent=hm(tot);
+  document.getElementById("wkAvg").textContent=`하루 평균 ${hmShort(tot/7)}`;
+
+  const two=[...Array(14)].map((_,i)=>addDays(sel,i-13));
+  document.getElementById("grid").innerHTML=`<thead><tr><th></th>${two.map(x=>`<th>${parse(x).getDate()}</th>`).join("")}</tr></thead><tbody>${HABITS.map(([k,l])=>`<tr><th>${l}</th>${two.map(x=>`<td class="${days[x]?.habits?.[k]?"y":""}"></td>`).join("")}</tr>`).join("")}</tbody>`;
+
+  const r=doc.review||{};
+  document.getElementById("rGood").textContent=r.good||"–";
+  document.getElementById("rFix").textContent=r.fix||"–";
+  document.getElementById("rScore").textContent=r.score!=null?r.score+"점":"–";
+  document.getElementById("rNote").textContent=r.note||"하루를 마감하면 Claude가 채워.";
+}
+
+let busy=Promise.resolve();
+function save(mut){
+  if(!db||!loaded)return false;
+  busy=busy.then(async()=>{
+    const cur=JSON.parse(JSON.stringify(days[sel]||{date:sel,events:[],habits:{}}));
+    mut(cur);cur.date=sel;days[sel]=cur;render();
+    try{await db.doc("days/"+sel).set(cur)}catch(e){document.getElementById("state").textContent="저장 실패: "+e.message}
+  });
+  return true;
+}
+const nowT=()=>{const n=new Date();return pad(n.getHours())+":"+pad(n.getMinutes())};
+
+document.getElementById("tl").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const i=Number(b.dataset.i);if(sure!==i){sure=i;render();return}sure=-1;save(c=>{c.events.splice(i,1)})});
+const HINT={log:"예: CS 3문제 끝",note:"예: 오늘 코테 5문제",offline:"예: 스카에서 트리 복습"};
+const showKind=()=>{const k=document.getElementById("kind").value;document.getElementById("addm").hidden=k!=="offline";document.getElementById("addi").placeholder=HINT[k]};
+document.getElementById("kind").addEventListener("change",showKind);
+document.getElementById("addf").addEventListener("submit",e=>{e.preventDefault();const i=document.getElementById("addi"),mi=document.getElementById("addm"),type=document.getElementById("kind").value,text=i.value.trim();
+  const ev={t:nowT(),type,text};
+  if(type==="offline"){ev.min=Math.round(Number(mi.value));if(!(ev.min>=1&&ev.min<=900)){mi.focus();return}}
+  else if(!text){i.focus();return}
+  if(save(c=>{(c.events||=[]).push(ev)})){i.value="";mi.value=""}});
+document.getElementById("hb").addEventListener("change",e=>{const k=e.target.dataset.h;if(!k)return;const v=e.target.checked;save(c=>{(c.habits||={})[k]=v})});
+document.getElementById("prev").onclick=()=>{sel=addDays(sel,-1);sure=-1;render()};
+document.getElementById("next").onclick=()=>{sel=addDays(sel,1);sure=-1;render()};
+document.getElementById("today").onclick=()=>{sel=today();sure=-1;render()};
+setInterval(()=>{const n=today();if(n!==lastToday){if(sel===lastToday)sel=n;lastToday=n;render()}},60000);
+
+showKind();render();
+let tries=0;
+function boot(){
+  if(!window.claude?.use){if(++tries<20){setTimeout(boot,300);return}document.getElementById("state").textContent="이 화면에서는 저장소에 연결할 수 없어. claude.ai에서 열어줘.";return}
+  claude.use("db").then(d=>{
+    db=d;render();if(!db)return;
+    const to=setTimeout(()=>{if(!loaded){document.getElementById("state").textContent="불러오기가 늦어지고 있어…"}},10000);
+    db.collection("days").onSnapshot(s=>{
+      if(s.metadata?.fromCache&&!s.docs.length)return;
+      clearTimeout(to);days={};s.docs.forEach(x=>{days[x.id]=x.data()});loaded=true;render();
+    },err=>{clearTimeout(to);document.getElementById("state").textContent="불러오기 실패: "+err.message});
+    db.doc("meta/settings").onSnapshot(s=>{if(s.exists){settings={goalMin:DEF_GOAL,...s.data()};render()}},()=>{});
+  });
+}
+boot();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

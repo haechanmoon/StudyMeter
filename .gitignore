@@ -1,0 +1,8 @@
+.DS_Store
+build/
+*.zip
+# 개인 백업
+Dashboard/original.html
+# 공부 기록이 실수로 올라가지 않게
+20[0-9][0-9]-[0-9][0-9]-[0-9][0-9].json
+rules.json
