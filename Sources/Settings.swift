@@ -98,19 +98,20 @@ struct ScreenAccessGuide: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 Label {
-                    Text("화면 기록 권한을 다시 연결해 주세요")
+                    Text("화면 기록 설정하기")
                         .font(.system(size: 18, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                 } icon: {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 21, weight: .medium)).foregroundStyle(Color.blueInk)
                 }
-                Text("ChatGPT 대화별 시간 측정과 미분류 앱 인식에 필요해요.")
+                Text("ChatGPT는 창 제목으로 대화별 공부 시간을 구분해요. 미분류 앱은 이 Mac에서 현재 창의 글자를 읽어 공부 여부를 판단해요.")
                     .foregroundStyle(Color.secondaryInk)
+                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 10) {
                 step(1, "아래 **설정 열기**를 눌러요.")
-                step(2, "목록에서 **StudyMeter**를 켜요.")
+                step(2, "화면 기록 목록에서 **StudyMeter**를 켜요.")
                 step(3, "**종료 후 다시 열기**가 보이면 선택해요.")
                 if model.screenSettingsOpened == false, let hint = model.screenSettingsHint {
                     Text(hint).settingsNote()
@@ -173,6 +174,9 @@ struct ScreenAccessGuide: View {
         // macOS can retain the initial sheet height as the help section expands.
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
         .frame(height: contentHeight)
+        .onChange(of: model.screenAllowed, initial: true) { _, allowed in
+            if allowed { dismiss() }
+        }
     }
 
     private func step(_ number: Int, _ instruction: LocalizedStringKey) -> some View {
@@ -257,9 +261,6 @@ struct MeterSettings: View {
         .onAppear { model.checkScreenAccess() }
         .sheet(isPresented: $editSites) { SiteEditor(model: model) }
         .sheet(isPresented: $showScreenHelp) { ScreenAccessGuide(model: model) }
-        .onChange(of: model.screenAllowed) { _, allowed in
-            if allowed { showScreenHelp = false }
-        }
     }
 }
 

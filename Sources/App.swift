@@ -92,7 +92,8 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { window in
-            let layout = DailyLayout(window.size, showingSidebar: sidebarVisible)
+            let layout = DailyLayout(window.size, showingSidebar: sidebarVisible,
+                                     showingScreenNotice: model.health.issue == .screen)
             HStack(spacing: 0) {
                 if sidebarVisible {
                     sidebar(layout)
@@ -175,8 +176,9 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if let message = model.health.issue?.notice ?? model.problem {
                     HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.circle")
-                            .foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
+                        Image(systemName: model.health.issue == .screen ? "text.viewfinder" : "exclamationmark.circle")
+                            .foregroundStyle(model.health.issue == .screen ? Color.blueInk : .secondaryInk)
+                            .accessibilityHidden(true)
                         Text(message).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         if let issue = model.health.issue {
@@ -209,7 +211,8 @@ struct ContentView: View {
                             empty
                         } else {
                             ActivityList(model: model, filter: $filter, compact: layout.compact) { panel = .sites($0) }
-                                .padding(.bottom, 6)
+                                .padding(.top, layout.activityTop)
+                                .frame(maxHeight: .infinity, alignment: .top)
                         }
                     }
                     .padding(.leading, layout.compact ? 14 : 27)
@@ -238,7 +241,17 @@ struct ContentView: View {
     @ViewBuilder private func healthAction(for issue: MeasurementHealth.Check) -> some View {
         switch issue {
         case .screen:
-            Button("화면 기록 설정", action: model.openScreenSettings)
+            Button {
+                panel = .screenGuide
+            } label: {
+                HStack(spacing: 5) {
+                    Text("설정 방법 보기")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("화면 기록을 켜는 세 단계를 안내합니다.")
         case .chrome:
             Button("자동화 설정") { model.openPrivacySettings("Privacy_Automation") }
         case .camera:
@@ -494,7 +507,7 @@ struct ContentView: View {
 private extension MeasurementHealth.Check {
     var notice: String {
         switch self {
-        case .screen: return "화면 기록 권한이 없어 ChatGPT 대화 제목이나 화면 글자를 읽지 못할 수 있어요."
+        case .screen: return "더 정확한 공부 시간 자동 측정을 위해 화면 기록을 켜 주세요."
         case .chrome: return "Chrome 탭의 주소를 읽지 못해 미분류로 기록하고 있어요."
         case .camera: return "카메라로 자리를 확인할 수 없어 키보드와 마우스 입력으로 판단해요."
         case .storage: return "공부 기록을 저장하지 못했어요. Mac의 여유 공간과 폴더 권한을 확인해 주세요."
