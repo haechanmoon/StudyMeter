@@ -57,12 +57,17 @@ struct StudyChart: View {
                 }
                 .font(.system(size: compact ? 12 : 13, weight: .medium)).foregroundStyle(Color.subtleInk)
                 .buttonStyle(.plain).accessibilityValue(expanded ? "펼쳐짐" : "접힘")
-            }.frame(height: 19)
+            }.frame(height: compact ? 22 : 27)
 
             TimelineView(.everyMinute) { context in
                 HourlyPlot(bins: bins, currentHour: hourIndex(at: context.date),
                            expanded: expanded, compact: compact, height: plotHeight)
-            }.padding(.top, compact ? 14 : 22)
+            }
+            .padding(.top, compact ? 21 : 30)
+            .padding(.horizontal, compact ? 15 : 21)
+            .padding(.bottom, compact ? 10 : 16)
+            .meterOutline(compact: compact)
+            .padding(.top, compact ? 6 : 9)
 
             if expanded {
                 let total = Summary(records)
@@ -113,12 +118,14 @@ struct StudyChart: View {
     }
 }
 
-private struct HourlyPlot: View {
+struct HourlyPlot: View {
     let bins: [Summary]
     let currentHour: Int
     let expanded: Bool
     let compact: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
     @State private var hover: Int?
     @State private var tapped: Int?
     private var highlighted: Int? { hover ?? tapped }
@@ -130,7 +137,7 @@ private struct HourlyPlot: View {
     var body: some View {
         VStack(spacing: compact ? 6 : 8) {
             GeometryReader { geo in
-                let span = max(0, geo.size.width - 42)
+                let span = max(0, geo.size.width)
                 let unit = span / 24
                 ZStack(alignment: .topLeading) {
                     Canvas { context, size in
@@ -148,11 +155,6 @@ private struct HourlyPlot: View {
                             column(index, width: unit)
                         }
                     }
-                    ForEach(1...2, id: \.self) { step in
-                        Text("\(step * 30)분").monospacedDigit().font(.system(size: compact ? 11 : 12))
-                            .foregroundStyle(Color.subtleInk).frame(width: 34, alignment: .trailing)
-                            .position(x: span + 25, y: height * (1 - CGFloat(step) / 2))
-                    }
                 }
                 .overlay(alignment: .topLeading) {
                     if let hover = highlighted {
@@ -169,7 +171,7 @@ private struct HourlyPlot: View {
             }.frame(height: height)
 
             GeometryReader { geo in
-                let span = max(0, geo.size.width - 42)
+                let span = max(0, geo.size.width)
                 ForEach(0...6, id: \.self) { i in
                     Text(String(format: "%02d시", hour(i * 4)))
                         .font(.system(size: compact ? 11 : 12, weight: .regular)).monospacedDigit().foregroundStyle(Color.subtleInk)
@@ -178,6 +180,7 @@ private struct HourlyPlot: View {
                 }
             }.frame(height: 14).accessibilityHidden(true)
         }
+        .onAppear { appeared = true }
         .task(id: tapped) {
             guard tapped != nil else { return }
             do {
@@ -196,7 +199,7 @@ private struct HourlyPlot: View {
             if isCurrent {
                 RoundedRectangle(cornerRadius: 3)
                     .fill(Color.studyAccent.opacity(scheme == .dark ? 0.14 : 0.095))
-                    .frame(width: min(20, width * 0.60), height: height)
+                    .frame(width: width * 0.76, height: height)
             }
             if filled {
                 VStack(spacing: 0) {
@@ -205,11 +208,12 @@ private struct HourlyPlot: View {
                             .frame(height: height * CGFloat(summary.minutes(category)) / 60)
                     }
                 }
-                .frame(width: min(20, width * 0.60))
+                .frame(width: min(26, width * 0.64))
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 1,
                                                   bottomTrailingRadius: 1, topTrailingRadius: 3))
-            } else if index < currentHour {
-                Capsule().fill(Color.subtleInk.opacity(0.36)).frame(width: min(20, width * 0.60), height: 2)
+                .scaleEffect(x: 1, y: appeared || reduceMotion ? 1 : 0, anchor: .bottom)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.32).delay(Double(index) * 0.005), value: appeared)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: summary.minutes(.study))
             }
         }
         .frame(width: width, height: height, alignment: .bottom)

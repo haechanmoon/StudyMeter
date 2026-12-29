@@ -8,6 +8,18 @@ final class AppModel: NSObject, ObservableObject {
     @Published var running = false
     @Published var lastSample: Date?
     @Published var lastCategory: Category?
+    // The clock tracks the current foreground source. Saved rows can still belong
+    // to the previous app until the next flush, so don't infer this from records.last.
+    var liveStudy: Activity? {
+        guard running, lastCategory == .study else { return nil }
+        #if PREVIEW
+        if clock.current == nil {
+            return Summary.activities(records).first { $0.category == .study && status.hasSuffix("  " + $0.displayName) }
+        }
+        #endif
+        guard let row = clock.current?.row, row.category == .study else { return nil }
+        return Activity(app: row.app, title: row.title, category: .study, minutes: 0)
+    }
     @Published var status = "멈춤"
     @Published var problem: String?
     @Published var day: String
@@ -86,6 +98,13 @@ final class AppModel: NSObject, ObservableObject {
         let source = store
         return await Task.detached(priority: .userInitiated) {
             WeekBreakdown(keys: keys) { try source.load(day: $0) }
+        }.value
+    }
+
+    func previousStudyIntervals(day: String) async -> PreviousStudyIntervals? {
+        let source = store
+        return await Task.detached(priority: .userInitiated) {
+            try? PreviousStudyIntervals(day: day, records: source.load(day: day))
         }.value
     }
 

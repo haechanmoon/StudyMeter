@@ -10,7 +10,7 @@ struct DayMetrics: Equatable {
     let studyMS: Int
     fileprivate let deskMS: Int
     fileprivate let youtubeMS: Int
-    fileprivate let hourlyMS: [Int]
+    let hourlyMS: [Int]
     let study: Int
     var desk: Int { deskMS / 60_000 }
     let longest: Int

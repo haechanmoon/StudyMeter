@@ -27,7 +27,7 @@ enum Preview {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = view
             view.layoutSubtreeIfNeeded()
-            wait(0.35)
+            wait(name.hasPrefix("personal") || name == "compact" || name == "long-day" ? 0.85 : 0.42)
             view.layoutSubtreeIfNeeded()
             guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
             window.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: picture) }
@@ -124,11 +124,15 @@ enum Preview {
         seeded.running = true
         seeded.status = "17:04  공부  토스 테크"
         let prior = StudyDay.move(StudyCalendar.monday(day),by:-7)
-        try render(ContentView(model:seeded, initial:.history),"history",height:980)
-        try render(ContentView(model:seeded, initial:.history),"history-dark",width:820,height:980,dark:true)
+        // Match the default and minimum window sizes in both appearances.
+        for (suffix, w, h, dark) in [("",1060.0,746.0,false),("-dark",1060.0,746.0,true),
+                                     ("-small",820.0,540.0,false),("-small-dark",820.0,540.0,true)] {
+            try render(ContentView(model: seeded, initial: .history), "history" + suffix,
+                       width: w, height: h, dark: dark)
+            try render(ContentView(model: seeded, initial: .weekly, week: prior), "weekly" + suffix,
+                       width: w, height: h, dark: dark)
+        }
         try render(ContentView(model:seeded, initial:.weekly),"this-week")
-        try render(ContentView(model:seeded,initial:.weekly,week:prior),"weekly",width:966,height:1320)
-        try render(ContentView(model:seeded,initial:.weekly,week:prior),"weekly-dark",width:820,height:1320,dark:true)
         model.lastCategory = .study
         model.lastSample = Date()
         model.running = true
@@ -141,9 +145,9 @@ enum Preview {
                    "chat-titles", width: 364, height: 244)
         try render(ChatDetails(model: seeded, range: range, minutes: 18, sources: sources).frame(height: 244).background(Color.paper),
                    "chat-titles-dark", width: 364, height: 244, dark: true)
-        try render(ContentView(model:seeded), "personal", height:712)
+        try render(ContentView(model:seeded), "personal", width:1060,height:746)
         try render(MeterSettings(model:model).background(Color.paper), "options", width:500, height:500)
-        try render(ContentView(model:seeded), "personal-dark", height:712, dark:true)
+        try render(ContentView(model:seeded), "personal-dark", width:1060,height:746, dark:true)
         try render(ContentView(model:seeded), "compact", width:820, height:540, dark:true)
         try render(ContentView(model: seeded, showDetails: true), "hourly-detail", height:712, dark:true)
         try render(ContentView(model: seeded, showDetails: true), "hourly-detail-small", width:820, height:540)

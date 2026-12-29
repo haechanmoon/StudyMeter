@@ -201,7 +201,7 @@ struct TierProfileLayer: View {
                 } label: {
                     row("flame", "연속 학습", "\(model.streak)일")
                 }
-                .help("지난 기록 보기")
+                .help("일별 기록 보기")
                 Button { panel.show(.history) } label: {
                     row("medal", "승격 기록", nil)
                 }

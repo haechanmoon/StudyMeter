@@ -9,47 +9,50 @@ struct StudyDial<Status: View>: View {
     @ViewBuilder let status: () -> Status
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
     private var hasGoal: Bool { StudyGoal.required(on: day) }
     private var remaining: Int { max(0, StudyGoal.minutes - minutes) }
 
     var body: some View {
         ZStack {
-            StudyArc(progress: min(1, Double(minutes) / Double(StudyGoal.minutes)),
+            StudyArc(progress: appeared || reduceMotion ? min(1, Double(minutes) / Double(StudyGoal.minutes)) : 0,
                      hasGoal: hasGoal, compact: compact)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: minutes)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.62), value: appeared)
+                .onAppear { appeared = true }
                 .id(day)
                 .accessibilityHidden(true)
 
             if viewingToday {
                 status()
                     .frame(maxWidth: radius * 1.4)
-                    .offset(y: compact ? -36 : -46)
+                    .offset(y: -radius * 0.49)
             }
-            elapsed.offset(y: compact ? 1 : 2)
+            elapsed.offset(y: -radius * 0.073)
             if hasGoal {
                 remainingLabel
                     .font(.system(size: compact ? 13.5 : 15, weight: .regular))
                     .monospacedDigit()
-                    .offset(y: compact ? 38 : 50)
+                    .offset(y: radius * 0.275)
                 HStack(spacing: 6) {
                     Image(systemName: "flag").font(.system(size: compact ? 11.5 : 12, weight: .semibold))
                         .foregroundStyle(Color.studyAccent).accessibilityHidden(true)
                     Text("목표 " + Summary.durationText(StudyGoal.minutes))
                         .font(.system(size: compact ? 12 : 13, weight: .medium))
                         .foregroundStyle(Color.secondaryInk)
-                }.offset(y: radius * 0.76)
+                }.offset(y: radius * 0.56)
             } else {
                 Text("일요일은 자유롭게 공부해요")
                     .font(.system(size: compact ? 12.5 : 15, weight: .medium))
                     .foregroundStyle(Color.secondaryInk)
-                    .offset(y: compact ? 38 : 50)
+                    .offset(y: radius * 0.275)
             }
         }
         .frame(width: radius * 2, height: radius * 2)
     }
 
     private var elapsed: some View {
-        let size: CGFloat = compact ? 47 : 60
+        let size: CGFloat = compact ? 42 : 56
         let gap = size * 0.092
         return HStack(spacing: gap) {
             if minutes >= 60 {
@@ -109,9 +112,9 @@ private struct StudyArc: View, Animatable {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
             let radius = min(center.x, center.y) - 12
-            let width: CGFloat = compact ? 9 : 11.5
-            let start = 128.0, sweep = 284.0
-            let gap = compact ? 2.15 : 1.75
+            let width: CGFloat = compact ? 7 : 9.5
+            let start = -90.0, sweep = 360.0
+            let gap = 1.45
             let filled = start + progress * sweep
             let track = Color.meter(0xededf2, 0x393940)
 
@@ -140,9 +143,10 @@ private struct StudyArc: View, Animatable {
                 }
             }
             let outer = radius - width / 2 - (compact ? 5 : 7)
-            for tick in 0...(hours * 4) {
-                let major = tick.isMultiple(of: 4)
-                let angle = start + Double(tick) * sweep / Double(hours * 4)
+            let divisions = hours * 6
+            for tick in 0..<divisions {
+                let major = tick.isMultiple(of: 6)
+                let angle = start + Double(tick) * sweep / Double(divisions)
                 let length: CGFloat = major ? (compact ? 5 : 7) : 3
                 var mark = Path()
                 mark.move(to: point(angle, outer))

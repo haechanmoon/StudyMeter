@@ -2,15 +2,21 @@ import SwiftUI
 
 /// Only the background of a custom title row receives these mouse events.
 struct WindowDragArea: NSViewRepresentable {
+    var singleClick: (() -> Void)?
     func makeNSView(context: Context) -> DragSurface { DragSurface() }
-    func updateNSView(_ nsView: DragSurface, context: Context) {}
+    func updateNSView(_ nsView: DragSurface, context: Context) {
+        nsView.singleClick = singleClick
+    }
 
     final class DragSurface: NSView {
         private var press: NSEvent?
+        var singleClick: (() -> Void)?
+        private var pending: DispatchWorkItem?
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
+            pending?.cancel()
             press = nil
             if event.clickCount == 2, let window {
                 MeterZoom.toggle(window)
@@ -25,7 +31,17 @@ struct WindowDragArea: NSViewRepresentable {
             window?.performDrag(with: press)
         }
 
-        override func mouseUp(with event: NSEvent) { press = nil }
+        override func mouseUp(with event: NSEvent) {
+            defer { press = nil }
+            guard press != nil, singleClick != nil else { return }
+            // Wait for a possible double click before opening the date picker.
+            let action = DispatchWorkItem { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.singleClick?()
+            }
+            pending = action
+            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: action)
+        }
     }
 }
 

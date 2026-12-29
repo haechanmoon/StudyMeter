@@ -26,6 +26,7 @@ import SwiftUI
             let expected = NSRect(x: box.minX + 14, y: box.minY + 21, width: 640, height: 480)
             window.setFrame(expected, display: false)
             var taps = 0
+            var calendarTaps = 0
             let title = VStack(spacing: 0) {
                 HStack {
                     Text("오늘").allowsHitTesting(false)
@@ -39,7 +40,7 @@ import SwiftUI
                 .frame(height: 64)
                 .background(WindowDragArea())
                 .overlay {
-                    Text("12월 1일").allowsHitTesting(false).background(WindowDragArea())
+                    Text("12월 1일").allowsHitTesting(false).background(WindowDragArea(singleClick: { calendarTaps += 1 }))
                 }
                 Spacer()
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,6 +76,11 @@ import SwiftUI
             click(1, x: box.width / 2, fromTop: 32)
             click(2, x: box.width / 2, fromTop: 32)
             precondition(window.frame == expected, "Not restored")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.06))
+            precondition(calendarTaps == 0, "Double click must not open the calendar")
+            click(1, x: expected.width / 2, fromTop: 32)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.06))
+            precondition(calendarTaps == 1, "Single date click should open the calendar")
             click(1, x: 200, fromTop: 200)
             click(2, x: 200, fromTop: 200)
             precondition(window.frame == expected, "Double click in the body")

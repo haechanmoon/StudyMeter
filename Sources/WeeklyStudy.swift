@@ -95,13 +95,18 @@ struct StudyPatterns {
     // On a user's first day show live values without counting an unfinished
     // day as below eight hours or including it in completed-day averages.
     let todayPreview: (start: String, peak: Int)?
+    // Ordered from 05:00 to 04:59. Keep partial minutes until after aggregation.
+    let hourlyMS: [Int]
     let overall: Average?
     let peakHour: Int?
     let reached: Average?
     let shorter: Average?
     let end: String
     let start: String
-    let insight: String?
+    var startDifference: Int? {
+        guard let reached, let shorter, reached.count >= 2, shorter.count >= 2 else { return nil }
+        return shorter.start - reached.start
+    }
 
     init(history: StudyHistory, weekEnd: String, today: String) {
         let last = min(weekEnd, StudyDay.move(today, by: -1))
@@ -121,21 +126,66 @@ struct StudyPatterns {
         } else {
             todayPreview = nil
         }
+        let plottedDays = todayPreview == nil ? samples : [history.days[today]].compactMap { $0 }
+        hourlyMS = (0..<24).map { index in
+            let hour = (StudyDay.startHour + index) % 24
+            return plottedDays.reduce(0) { $0 + $1.hourlyMS[hour] }
+        }
         overall = Average(samples)
         peakHour = DayMetrics.peak(in: samples).hour
         let goal = StudyGoal.minutes
         reached = Average(samples.filter { $0.study >= goal })
         shorter = Average(samples.filter { $0.study < goal })
-        guard let met = reached, let missed = shorter, met.count >= 2, missed.count >= 2 else {
-            insight = nil
-            return
+    }
+}
+
+/// Read just the comparison day's intervals once, without app or title data.
+struct PreviousStudyIntervals {
+    let day: String
+    private let spans: [Range<Int>]
+
+    init(day: String, records: [MinuteRecord]) {
+        self.day = day
+        spans = MinuteRecord.validated(records).compactMap {
+            $0.category == .study ? $0.startMS..<$0.endMS : nil
         }
-        let diff = missed.start - met.start
-        if abs(diff) >= 10 {
-            insight = "8시간 이상 공부한 날은 평균 " + Summary.durationText(abs(diff)) +
-                (diff > 0 ? " 일찍 공부를 시작했어요." : " 늦게 공부를 시작했어요.")
-        } else {
-            insight = "두 그룹의 평균 공부 시작 시각은 10분도 차이 나지 않아요."
+    }
+
+    func milliseconds(through now: Date) -> Int {
+        let parts = StudyDay.seoul.dateComponents([.hour, .minute, .second], from: now)
+        let hour = ((parts.hour ?? 0) + 24 - StudyDay.startHour) % 24
+        let seconds = (hour * 60 + (parts.minute ?? 0)) * 60 + (parts.second ?? 0)
+        let cutoff = seconds * 1_000
+        return spans.reduce(0) { $0 + max(0, min($1.upperBound, cutoff) - $1.lowerBound) }
+    }
+}
+
+extension WeekMetrics {
+    // Include elapsed rest days as zero; Sunday is excluded from the mean only.
+    func dailyAverage(history: StudyHistory, through today: String) -> Int? {
+        let eligible = keys.filter { $0 <= today && StudyGoal.required(on: $0) && !history.unreadable.contains($0) }
+        guard !eligible.isEmpty else { return nil }
+        let ms = eligible.reduce(0) { $0 + (history.days[$1]?.studyMS ?? 0) }
+        let divisor = 60_000 * eligible.count
+        return (ms + divisor / 2) / divisor
+    }
+
+    func difference(history: StudyHistory, at now: Date, partialDay: PreviousStudyIntervals?) -> Int? {
+        let today = StudyDay.key(now)
+        let elapsed = keys.filter { $0 <= today }
+        let comparison = elapsed.map { StudyDay.move($0, by: -7) }
+        guard history.unreadable.isDisjoint(with: elapsed + comparison),
+              comparison.contains(where: { (history.days[$0]?.studyMS ?? 0) > 0 }) else { return nil }
+        var previousMS = 0
+        for key in comparison {
+            guard let day = history.days[key], day.studyMS > 0 else { continue }
+            if elapsed.last == today, key == comparison.last {
+                guard let partialDay, partialDay.day == key else { return nil }
+                previousMS += partialDay.milliseconds(through: now)
+            } else {
+                previousMS += day.studyMS
+            }
         }
+        return study - previousMS / 60_000
     }
 }

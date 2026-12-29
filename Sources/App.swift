@@ -58,7 +58,10 @@ struct ContentView: View {
     @State private var page: StudyPage
     @State private var fromPage: StudyPage?
     @State private var reportWeek: String?
-    @State private var historyOffset = 0
+    @State private var historyDay: String?
+    @State private var returnToWeek = false
+    @State private var showCalendar = false
+    @State private var pickedDate = Date()
     init(model: AppModel, initial: StudyPage = .daily, week: String? = nil, showDetails: Bool = false) {
         self.model = model
         _page = State(initialValue: initial)
@@ -111,9 +114,13 @@ struct ContentView: View {
                     }
                     switch page {
                     case .history:
-                        StudyHistoryPage(model: model, offset: $historyOffset, openDay: openDay)
+                        StudyHistoryPage(model: model, selection: $historyDay,
+                                         returnToWeek: returnToWeek,
+                                         backToWeek: { page = .weekly }, openDay: openDay)
                     case .weekly:
-                        WeeklyReportPage(model: model, selectedWeek: $reportWeek, openDay: openDay)
+                        WeeklyReportPage(model: model, selectedWeek: $reportWeek) { key in
+                            showHistory(key, fromWeek: true)
+                        }
                     case .daily:
                         header(layout)
                         Rectangle().fill(Color.rule).frame(height: 1)
@@ -127,8 +134,7 @@ struct ContentView: View {
         }
         .overlay {
             TierProfileLayer(model: model, friends: model.friends, panel: tierPanel, collapsed: !sidebarVisible) {
-                historyOffset = 0
-                page = .history
+                showHistory(nil)
             }
         }
         .overlay {
@@ -203,20 +209,19 @@ struct ContentView: View {
                             empty
                         } else {
                             ActivityList(model: model, filter: $filter, compact: layout.compact) { panel = .sites($0) }
-                                .padding(.bottom, 30)
+                                .padding(.bottom, 6)
                         }
                     }
-                    .padding(.leading, layout.compact ? 20 : 29)
+                    .padding(.leading, layout.compact ? 14 : 27)
                     .padding(.trailing, layout.inset)
                     .frame(maxWidth: .infinity)
                 }
                 .frame(height: layout.summaryHeight)
                 VStack(spacing: 0) {
-                    Rectangle().fill(Color.rule).frame(height: 1)
                     StudyChart(records: model.records, day: model.day, compact: layout.compact,
                                plotHeight: max(44, layout.plotHeight - (expanded ? (layout.compact ? 25 : 12) : 0)),
                                expanded: $expanded, showMinutes: $showMinutes)
-                        .padding(.top, layout.compact ? 22 : 30)
+                        .padding(.top, 2)
                     if expanded && showMinutes && !model.records.isEmpty {
                         minuteGrid.padding(.top, 18)
                     }
@@ -251,6 +256,13 @@ struct ContentView: View {
         fromPage = nil
         page = .daily
         model.showDay(model.today)
+    }
+
+    private func showHistory(_ key: String?, fromWeek: Bool = false) {
+        fromPage = nil
+        historyDay = key
+        returnToWeek = fromWeek
+        page = .history
     }
 
     private func openDay(_ key: String) {
@@ -305,11 +317,10 @@ struct ContentView: View {
 
             VStack(spacing: compact ? 2 : 3) {
                 sideButton("오늘", "timer", compact, active: page == .daily && viewingToday) { toToday() }
-                sideButton("지난 기록", "calendar", compact, active: page == .history || (page == .daily && !viewingToday)) {
-                    historyOffset = 0
-                    page = .history
+                sideButton("일별 기록", "calendar", compact, active: page == .history || (page == .daily && !viewingToday)) {
+                    showHistory(nil)
                 }
-                sideButton("통계", "chart.bar", compact, active: page == .weekly) {
+                sideButton("주간 통계", "chart.bar", compact, active: page == .weekly) {
                     reportWeek = nil
                     page = .weekly
                 }
@@ -338,17 +349,22 @@ struct ContentView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
+    private func chooseDate() {
+        pickedDate = date
+        showCalendar = true
+    }
+
     private func header(_ layout: DailyLayout) -> some View {
-        HStack(spacing: 0) {
-            if let fromPage {
+        HStack(spacing: 8) {
+            if let previous = fromPage {
                 Button {
-                    page = fromPage
-                    self.fromPage = nil
+                    page = previous
+                    fromPage = nil
                 } label: {
-                    Label(fromPage == .history ? "지난 기록" : "통계", systemImage: "chevron.backward")
+                    Label("일별 기록", systemImage: "chevron.backward")
                 }.foregroundStyle(Color.blueInk)
             } else {
-                Text(viewingToday ? "오늘" : "지난 기록")
+                Text(viewingToday ? "오늘" : "일별 기록").foregroundStyle(Color.ink)
                     .font(.system(size: layout.compact ? 18 : 20, weight: .semibold))
                     .accessibilityAddTraits(.isHeader).allowsHitTesting(false)
             }
@@ -356,21 +372,44 @@ struct ContentView: View {
             if !viewingToday {
                 Button("오늘로") { toToday() }.foregroundStyle(Color.blueInk)
             }
-        }
-        .padding(.horizontal, layout.inset)
-        .frame(height: layout.compact ? 50 : 64)
-        .background(WindowDragArea())
-        .overlay {
-            HStack(spacing: 9) {
-                Button { model.moveDay(-1) } label: { Image(systemName: "chevron.left").frame(width: 26, height: 30).contentShape(Rectangle()) }
-                    .accessibilityLabel("이전 날").keyboardShortcut("[", modifiers: .command)
-                Text(dateLabel).font(.system(size: layout.compact ? 13.5 : 14.5, weight: .medium))
-                    .monospacedDigit().foregroundStyle(Color.ink).allowsHitTesting(false).background(WindowDragArea())
-                Button { model.moveDay(1) } label: { Image(systemName: "chevron.right").frame(width: 26, height: 30).contentShape(Rectangle()) }
-                    .disabled(viewingToday).accessibilityLabel("다음 날").keyboardShortcut("]", modifiers: .command)
+            Button {
+                showHistory(StudyDay.move(model.day, by: -1))
+            } label: {
+                Image(systemName: "chevron.left").frame(width: 26, height: 30).contentShape(Rectangle())
+            }.accessibilityLabel("이전 날").keyboardShortcut("[", modifiers: .command)
+            Button(action: chooseDate) {
+                Text(dateLabel).font(.system(size: layout.compact ? 13 : 14, weight: .medium))
+                    .monospacedDigit().foregroundStyle(Color.ink)
+                    .frame(minHeight: 30).contentShape(Rectangle())
             }
-            .font(.system(size: layout.compact ? 11 : 12, weight: .medium)).foregroundStyle(Color.secondaryInk)
+            .overlay { WindowDragArea(singleClick: chooseDate).accessibilityHidden(true) }
+            .help("날짜 찾기")
+            .popover(isPresented: $showCalendar) {
+                DatePicker("날짜 찾기", selection: $pickedDate,
+                           in: ...(StudyCalendar.date(model.today) ?? Date()).addingTimeInterval(43199),
+                           displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                    .environment(\.timeZone, StudyDay.seoul.timeZone)
+                    .environment(\.locale, Locale(identifier: "ko_KR"))
+                    .padding()
+                    .onChange(of: pickedDate) {
+                        let key = StudyDay.calendarKey(pickedDate, calendar: StudyDay.seoul)
+                        showCalendar = false
+                        if key == model.today { toToday() }
+                        else if key < model.today { showHistory(key) }
+                    }
+            }
+            Button {
+                let next = StudyDay.move(model.day, by: 1)
+                if next == model.today { toToday() } else { showHistory(next) }
+            } label: {
+                Image(systemName: "chevron.right").frame(width: 26, height: 30).contentShape(Rectangle())
+            }.disabled(viewingToday).accessibilityLabel("다음 날").keyboardShortcut("]", modifiers: .command)
         }
+        .font(.system(size: layout.compact ? 11 : 12, weight: .medium)).foregroundStyle(Color.secondaryInk)
+        .padding(.horizontal, layout.inset)
+        .frame(height: layout.compact ? 55 : 64)
+        .background(WindowDragArea())
         .buttonStyle(.plain)
     }
 
@@ -395,7 +434,9 @@ struct ContentView: View {
         let detail = model.status.replacingOccurrences(of: #"^\d{2}:\d{2}\s+"#, with: "", options: .regularExpression)
         let name = category.map { detail.hasPrefix($0.label) ? String(detail.dropFirst($0.label.count)).trimmingCharacters(in: .whitespaces) : "" } ?? ""
         return HStack(spacing: 6) {
-            Circle().fill(tone).frame(width: 7, height: 7).accessibilityHidden(true)
+            Circle().fill(tone).frame(width: 6.5, height: 6.5)
+                .background(Circle().fill(tone.opacity(0.11)).padding(-3.5))
+                .accessibilityHidden(true)
             if let category {
                 HStack(spacing: 4) {
                     if !name.isEmpty { Text(name).lineLimit(1).truncationMode(.tail) }

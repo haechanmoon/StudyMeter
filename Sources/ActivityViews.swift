@@ -63,7 +63,7 @@ struct ActivityList: View {
             }
         }
         .font(.system(size: compact ? 12 : 13, weight: .medium)).lineLimit(1)
-        .frame(height: 28).padding(.bottom, compact ? 9 : 12)
+        .frame(height: 28).padding(.bottom, compact ? 6 : 13)
     }
 
     var body: some View {
@@ -71,37 +71,130 @@ struct ActivityList: View {
         let unclear = activities.filter { $0.category == .unclear }.reduce(0) { $0 + $1.totalMS }
         let visible = activities.filter { filter == nil || $0.category == filter }
         let grouped = Activity.groupingChats(visible)
+        let current = model.day == model.today ? model.liveStudy : nil
+        let rows = CGFloat(min(6, max(1, grouped.count)))
         VStack(alignment: .leading, spacing: 0) {
             header(unclear: unclear)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if grouped.isEmpty {
-                        Text(filter == .study ? "아직 공부로 기록된 활동이 없어요." : "해당하는 활동이 없어요.")
-                            .foregroundStyle(Color.subtleInk).padding(.vertical, 20)
-                    }
-                    ForEach(grouped) { item in
-                        Group {
-                            if item.isChatStudy {
-                                ChatDisclosure(model: model, range: ChatRange(days: [model.day]), minutes: item.minutes,
-                                               sources: visible.filter(\.isChatStudy), editSite: editSite) {
-                                    ActivityLabel(item: item, compact: compact, showCategory: filter == nil)
+            if grouped.isEmpty {
+                Text(filter == .study ? "아직 공부로 기록된 활동이 없어요." : "해당하는 활동이 없어요.")
+                    .font(.system(size: compact ? 12.5 : 14)).foregroundStyle(Color.subtleInk)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(compact ? 12 : 16)
+                    .meterOutline(compact: compact)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(grouped) { item in
+                            let live = item.id == current?.id || (item.isChatStudy && current?.isChatStudy == true)
+                            Group {
+                                if item.isChatStudy {
+                                    ChatDisclosure(model: model, range: ChatRange(days: [model.day]), minutes: item.minutes,
+                                                   sources: visible.filter(\.isChatStudy), editSite: editSite) {
+                                        ActivityLabel(item: item, compact: compact, showCategory: filter == nil, live: live)
+                                    }
+                                } else {
+                                    ActivityRow(model: model, item: item, compact: compact, showCategory: filter == nil,
+                                                live: live, editSite: { editSite(item.title) })
                                 }
-                            } else {
-                                ActivityRow(model: model, item: item, compact: compact, showCategory: filter == nil,
-                                            editSite: { editSite(item.title) })
                             }
+                            .overlay(alignment: .top) {
+                                if item.id != grouped.first?.id { ActivityDivider(compact: compact) }
+                            }
+                            .padding(.horizontal, compact ? 10 : 16)
                         }
-
                     }
                 }
+                .frame(height: (compact ? 35 : 44) * rows)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(trigger: grouped.count > 6)
+                .padding(.vertical, 3)
+                .meterOutline(compact: compact)
+                .id(filter)
             }
-            .frame(height: (compact ? 35 : 44) * 6)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicatorsFlash(trigger: grouped.count > 6)
-            .id(filter)
         }
         .onChange(of: unclear) {
             if unclear == 0 && filter == .unclear { filter = .study }
+        }
+    }
+}
+
+/// The selected history day may differ from the one being measured. Keep this
+/// list read-only and load conversation titles only for its explicit day.
+struct HistoricalActivities: View {
+    let model: AppModel
+    let day: String
+    let records: [MinuteRecord]
+    let compact: Bool
+
+    var body: some View {
+        let items = Activity.groupingChats(Summary.activities(records).filter { $0.category == .study })
+        if items.isEmpty {
+            Text("공부 기록이 없어요.").font(.system(size: compact ? 13 : 14))
+                .foregroundStyle(Color.subtleInk).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(items) { item in
+                        let label = ActivityLabel(item: item, compact: compact, showCategory: false, historical: true)
+                        Group {
+                            if item.isChatStudy {
+                                ChatDisclosure(model: model, range: ChatRange(days: [day]), minutes: item.minutes) { label }
+                            } else {
+                                label.accessibilityElement(children: .combine).help(item.displayName)
+                            }
+                        }
+                        .overlay(alignment: .top) {
+                            if item.id != items.first?.id { ActivityDivider(compact: compact) }
+                        }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .id(day)
+        }
+    }
+}
+
+private struct ActivityDivider: View {
+    let compact: Bool
+
+    var body: some View {
+        Rectangle().fill(Color.rule).frame(height: 1)
+            .padding(.leading, compact ? 28 : 33).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ActivityDurationLabel: View {
+    let item: Activity
+    let compact: Bool
+    var live = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if live {
+                WritingPencil(alternate: true).help("지금 공부 중")
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if item.minutes >= 60 { value(item.minutes / 60, unit: "시간") }
+                if item.minutes == 0 || item.minutes % 60 > 0 {
+                    value(item.minutes == 0 && item.remainderMS > 0 ? 1 : item.minutes % 60,
+                          unit: item.minutes == 0 && item.remainderMS > 0 ? "분 미만" : "분")
+                }
+            }
+        }
+        .fixedSize()
+        .foregroundStyle(live ? Color.live : Color.ink)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: live)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((live ? "공부 중, " : "") + item.durationLabel)
+    }
+
+    private func value(_ n: Int, unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(String(n)).font(.system(size: compact ? 14 : 15.5, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+            Text(unit).font(.system(size: compact ? 12 : 12.5, weight: .medium))
+                .foregroundStyle(live ? Color.live : Color.secondaryInk)
         }
     }
 }
@@ -178,11 +271,13 @@ private struct ActivityLabel: View {
     let item: Activity
     let compact: Bool
     let showCategory: Bool
+    var live = false
+    var historical = false
 
     var body: some View {
         HStack(spacing: 0) {
             ActivityIcon(item: item, compact: compact, inList: true)
-                .frame(width: 20).padding(.trailing, compact ? 10 : 13)
+                .frame(width: 20).padding(.trailing, compact ? 8 : 13)
             Text(item.displayName).lineLimit(1).truncationMode(.middle).fontWeight(.regular)
             if item.isChatStudy {
                 Image(systemName:"chevron.right").font(.system(size:10,weight:.medium)).foregroundStyle(Color.subtleInk)
@@ -196,11 +291,10 @@ private struct ActivityLabel: View {
                         .foregroundStyle(Color.subtleInk)
                 }.fixedSize().padding(.trailing, compact ? 8 : 12)
             }
-            Text(item.durationLabel).monospacedDigit().fixedSize()
-                .font(.system(size: compact ? 13 : 14, weight: .medium)).foregroundStyle(Color.secondaryInk)
+            ActivityDurationLabel(item: item, compact: compact, live: live)
         }.font(.system(size: compact ? 13.5 : 14.5))
             .foregroundStyle(Color.ink)
-            .frame(height: compact ? 35 : 44)
+            .frame(height: historical ? (compact ? 33 : 43) : (compact ? 35 : 44))
     }
 }
 
@@ -209,17 +303,18 @@ private struct ActivityRow: View {
     let item: Activity
     let compact: Bool
     let showCategory: Bool
+    let live: Bool
     let editSite: () -> Void
     @State private var hovering = false
     @State private var editing = false
 
     var body: some View {
         Button { editing = true } label: {
-            ActivityLabel(item: item, compact: compact, showCategory: showCategory)
+            ActivityLabel(item: item, compact: compact, showCategory: showCategory, live: live)
             .background(Color.ink.opacity(hovering ? 0.04 : 0), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hovering = $0 }
-        .accessibilityLabel("\(item.displayName), \(item.category.label), \(item.durationLabel)")
+        .accessibilityLabel("\(item.displayName), \(live ? "공부 중" : item.category.label), \(item.durationLabel)")
         .accessibilityHint(model.sites.unregisteredHost(for: item) != nil ? "사이트 분류 및 등록" : "분류 수정")
         .help((item.title.isEmpty ? item.displayName : item.title) + " 분류 수정")
         .popover(isPresented: $editing) {
