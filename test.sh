@@ -1,6 +1,8 @@
 #!/bin/zsh
-set -e
+set -eu
 cd "$(dirname "$0")"
-mkdir -p build
-swiftc -swift-version 5 -target "$(uname -m)-apple-macosx15.0" Sources/Core.swift Sources/Sensors.swift Tests/main.swift -o build/tests
+mkdir -p build/modules
+swiftc -module-cache-path build/modules -swift-version 5 -target "$(uname -m)-apple-macosx15.0" Sources/{Core,Timing,AppChoices,MeasurementHealth,Sensors,StudyOCR,WindowStudy,SiteRules,FriendExchange,StudyStartAlerts,StudyProgress,StudyAnalytics,StudyTier,StudyRanks,StudyTrends,WeeklyStudy,ChatTitles,ChatWindow}.swift Tests/*.swift -o build/tests
 ./build/tests
+swiftc -module-cache-path build/modules -swift-version 5 -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/{Core,SiteRules,FriendExchange,StudyStartAlerts,Friends}.swift Tools/SyncChecks.swift -o build/sync-checks
+./build/sync-checks

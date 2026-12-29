@@ -1,8 +1,21 @@
 #!/bin/zsh
-set -e
+set -euo pipefail
+unsetopt BG_NICE
 cd "$(dirname "$0")"
-APP=build/StudyMeter.app
-mkdir -p "$APP/Contents/MacOS"
+SPARKLE=2.11.1
+CHECKSUM=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98
+mkdir -p build/modules
+ARCHIVE="build/Sparkle-$SPARKLE.tar.xz"
+if [[ ! -f "$ARCHIVE" ]]; then
+    curl --proto '=https' --proto-redir '=https' -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE/Sparkle-$SPARKLE.tar.xz" -o "$ARCHIVE.part"
+    mv "$ARCHIVE.part" "$ARCHIVE"
+fi
+echo "$CHECKSUM  $ARCHIVE" | shasum -a 256 -c -
+WORK=$(mktemp -d "$PWD/build/compile.XXXXXXXX")
+tar -xJf "$ARCHIVE" -C "$WORK" Sparkle.framework LICENSE bin/sign_update bin/generate_keys
+codesign --verify --deep --strict "$WORK/Sparkle.framework"
+APP="$WORK/StudyMeter.app"
+mkdir -p "$APP/Contents/"{MacOS,Resources/TierCrests,Frameworks}
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -10,18 +23,54 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleIdentifier</key><string>local.studymeter</string>
 <key>CFBundleName</key><string>StudyMeter</string>
 <key>CFBundleExecutable</key><string>StudyMeter</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleShortVersionString</key><string>2.0.0</string>
+<key>CFBundleVersion</key><string>20000</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
-<key>NSCameraUsageDescription</key><string>1분마다 자리에 있는지 확인해요. 사진은 저장하거나 보내지 않아요.</string>
+<key>NSCameraUsageDescription</key><string>입력이 없을 때 자리에 있는지 이 Mac에서만 확인해요. 사진은 저장하지 않아요.</string>
+<key>NSAppleEventsUsageDescription</key><string>활성 탭의 사이트를 확인하고 ChatGPT 공부 시간은 대화 제목별로 나눠요. 제목은 이 Mac에만 저장해요.</string>
+<key>SUFeedURL</key><string>https://github.com/haechanmoon/StudyMeter/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>3jmf7Odl0FyaZ/2OAoKk3X13u6EXfQka0zX7IHEp4nI=</string>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><true/>
+<key>SUScheduledCheckInterval</key><integer>21600</integer>
 </dict></plist>
 P
-# 애플 실리콘과 인텔 맥 둘 다 되게 만든다.
+plutil -lint "$APP/Contents/Info.plist"
+ditto "$WORK/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+cp "$WORK/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp Resources/TierCrests/*.png "$APP/Contents/Resources/TierCrests/"
+if [[ -f Resources/MeterCloud.plist ]]; then
+    # Only these client fields may enter the app, never a service key.
+    python3 - "$APP/Contents/Resources/MeterCloud.plist" <<'PY'
+import plistlib, re, sys
+with open('Resources/MeterCloud.plist','rb') as f: cfg=plistlib.load(f)
+if (set(cfg) != {"URL","PublishableKey"} or
+    not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co/?",cfg["URL"]) or
+    not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{15,150}",cfg["PublishableKey"])):
+    raise SystemExit("Unexpected friend service configuration")
+with open(sys.argv[1],'wb') as f: plistlib.dump(cfg,f)
+PY
+else
+    echo '로컬 전용 빌드입니다. 친구 기능을 사용하려면 MeterCloud.plist가 필요합니다.'
+fi
 for ARCH in arm64 x86_64; do
-  swiftc -O -swift-version 5 -parse-as-library -target $ARCH-apple-macosx15.0 Sources/*.swift -o build/bin-$ARCH &
+    swiftc -module-cache-path build/modules -O -swift-version 5 -parse-as-library -target "$ARCH-apple-macosx15.0" \
+        -F "$WORK" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
+        Sources/*.swift -o "$WORK/StudyMeter-$ARCH" &
+    if [[ "$ARCH" == arm64 ]]; then ARM=$!; else INTEL=$!; fi
 done
-wait
-lipo -create build/bin-arm64 build/bin-x86_64 -output "$APP/Contents/MacOS/StudyMeter"
-rm build/bin-arm64 build/bin-x86_64
+wait "$ARM"
+wait "$INTEL"
+lipo -create "$WORK/StudyMeter-arm64" "$WORK/StudyMeter-x86_64" -output "$APP/Contents/MacOS/StudyMeter"
 codesign --force --sign - "$APP"
-echo "완성: $APP"
+codesign --verify --deep --strict "$APP"
+lipo -archs "$APP/Contents/MacOS/StudyMeter"
+if [[ -d build/StudyMeter.app ]]; then mv build/StudyMeter.app "$WORK/previous.bundle"; fi
+mv "$APP" build/StudyMeter.app
+echo "$WORK" >build/release-tools
+echo '완성: build/StudyMeter.app'

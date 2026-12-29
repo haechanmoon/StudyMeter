@@ -4,31 +4,120 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
-final class AppModel: ObservableObject {
+final class AppModel: NSObject, ObservableObject {
     @Published var running = false
+    @Published var lastSample: Date?
+    @Published var lastCategory: Category?
     @Published var status = "멈춤"
     @Published var problem: String?
     @Published var day: String
     @Published var records: [MinuteRecord] = []        // 지금 보고 있는 날
     @Published var todayStudy = 0
+    @Published private(set) var history = StudyHistory()
+    @Published private(set) var historyReady = false
+    @Published private(set) var streak = 0
+    @Published private(set) var tierLedger = TierLedger()
+    @Published var celebration: TierPromotion?
+    private var promotionTracker = PromotionTracker()
+    private var tierTransfer: TierTransfer?
+    private var transferInvalid = false
+    var studyTier: StudyTier { tierLedger.tier }
+    private var tierToShare: Int? { tierLedger.complete ? studyTier.units : nil }
+
+    private func updateTier() {
+        guard historyReady else { return }
+        guard !transferInvalid else { return }
+        let updated = TierLedger(history, through: today, transfer: tierTransfer)
+        guard updated != tierLedger else { return }
+        tierLedger = updated
+        if let event = promotionTracker.observe(updated) {
+            celebration = event
+        } else if let shown = celebration, !updated.promotions.contains(shown) {
+            celebration = nil
+        }
+    }
+    private var run = LiveStudyRun()
     @Published var cameraAllowed = false
-    @Published var screenAllowed = false
     @Published var cameras: [CameraInfo] = []
     @Published var cameraResult = "아직 확인 전"
     @Published var opensAtLogin = false
 
+    @Published private(set) var sites = SiteRules.standard
+    @Published private(set) var appChoices = AppChoices()
+    @Published private(set) var health = MeasurementHealth()
+    @Published var useCamera = UserDefaults.standard.bool(forKey: "cameraEnabled") {
+        didSet { UserDefaults.standard.set(useCamera, forKey: "cameraEnabled") }
+    }
+    let friends: Friends
+    @Published var rankPeriod: RankPeriod = .today
+    private(set) var sharedRun: Int?
+
+    var rankingSelf: FriendStatus {
+        let key = today
+        let studying = running && lastCategory == .study
+        return FriendStatus(id:"local", name:friends.nickname, minutes:history.days[key]?.study,
+                            state:studying ? "study" : "rest", updatedAt:nil,
+                            runMinutes:studying ? sharedRun : nil,
+                            weekMinutes:historyReady ? history.weekTotal(through:key) : nil, tierUnits:tierToShare)
+    }
+    private var studyingUntil: Date?
     private let store: Store
+    private let chatTitles: ChatTitleStore?
+    @Published private(set) var chatWriteError = false
+
+    func conversations(in range: ChatRange) async -> ConversationReport {
+        let source = store, index = chatTitles
+        return await Task.detached(priority: .userInitiated) {
+            ConversationReport(range: range, store: source, titles: index)
+        }.value
+    }
+
+    func breakdown(for keys: [String]) async -> WeekBreakdown {
+        let source = store
+        return await Task.detached(priority: .userInitiated) {
+            WeekBreakdown(keys: keys) { try source.load(day: $0) }
+        }.value
+    }
+
     private let camera = CameraSensor()
     private var rules = Rules.standard
     private var loop: Task<Void, Never>?
     private var activity: NSObjectProtocol?
     private var lastToday = StudyDay.key(Date())
 
-    init(store: Store = Store(folder: Store.defaultFolder())) {
+    init(store: Store = Store(folder: Store.defaultFolder()), friends: Friends? = nil) {
+        self.friends = friends ?? Friends()
         self.store = store
+        #if PREVIEW
+        self.chatTitles = ChatTitleStore(root: store.folder)
+        #else
+        self.chatTitles = ChatTitleStore.local(for: store)
+        #endif
         self.day = StudyDay.key(Date())
+        super.init()
+        do { tierTransfer = try TierTransfer.load(from: store) }
+        catch { transferInvalid = true; problem = "이전 티어 정보를 읽을 수 없어 점수 계산을 보류했어요." }
+        do { sites = try store.loadSites(); appChoices = try store.loadAppChoices() }
+        catch { problem = "사이트 목록을 읽을 수 없어 기본 목록을 사용해요." }
         refreshPermissions()
         reload()
+        // Load older days once off the main thread. Prefer edits and new
+        // samples made in this process while the scan was in progress.
+        Task { [weak self, store] in
+            var cached = await Task.detached(priority: .utility) { StudyHistory.load(from: store) }.value
+            guard let self else { return }
+            cached.days.merge(self.history.days, uniquingKeysWith: { _, local in local })
+            cached.unreadable.subtract(self.history.days.keys)
+            for key in self.history.unreadable {
+                cached.days.removeValue(forKey: key)
+                cached.unreadable.insert(key)
+            }
+            self.history = cached
+            self.streak = cached.streak(through:self.today)
+            self.historyReady = true
+            self.updateTier()
+            self.shareLatest()
+        }
     }
 
     var today: String { StudyDay.key(Date()) }
@@ -44,15 +133,28 @@ final class AppModel: ObservableObject {
 
     // MARK: 자동 실행
 
-    /// 앱이 켜지면 바로 측정한다. 로그인 자동 실행은 처음 한 번만 등록해서, 나중에 끄면 다시 켜지 않는다.
     func launch() {
-        let installed = Bundle.main.bundlePath.contains("/Applications/")
-        if installed && !UserDefaults.standard.bool(forKey: "loginItemOffered") {
-            setOpensAtLogin(true)
-            UserDefaults.standard.set(true, forKey: "loginItemOffered")
-        }
+        watchLifecycle()
         opensAtLogin = SMAppService.mainApp.status == .enabled
-        start()
+        friends.alerts.canInterrupt = { [weak self] in
+            guard let self, self.suspended.isEmpty, !InputActivity.isLocked() else { return false }
+            return !self.running || self.lastCategory != .study
+        }
+        friends.resume()
+        Task { [weak self] in
+            while !Task.isCancelled {
+                let cal = StudyDay.seoul
+                guard let start = cal.nextDate(after: Date(), matching: DateComponents(hour: StudyDay.startHour, minute: 0), matchingPolicy: .nextTime) else { break }
+                try? await Task.sleep(for: .seconds(max(1, start.timeIntervalSinceNow)))
+                guard let self else { break }
+                self.followToday()
+            }
+        }
+        // Version 1 started on launch. Preserve that behavior on upgrade, while
+        // respecting an explicit stop in this version and pre-existing preferences.
+        let prior = UserDefaults.standard.object(forKey: "measureOnOpen") as? Bool
+        let upgraded = FileManager.default.fileExists(atPath: store.rulesURL.path)
+        if prior ?? upgraded { start() }
     }
 
     func setOpensAtLogin(_ on: Bool) {
@@ -66,23 +168,77 @@ final class AppModel: ObservableObject {
 
     // MARK: 시작과 정지
 
+    // Keep the previous reading until a real boundary. A periodic check catches
+    // same-process changes (Chrome tabs, ChatGPT windows, and idle input).
+    private var clock = MeterClock()
+    private var observers: [NSObjectProtocol] = []
+    private var suspended = Set<String>()
+    private var epoch = 0
+    private var frontPID: pid_t?
+    private var probe: Task<Void, Never>?
+    private var cameraTask: Task<Void, Never>?
+    private var presence = Presence.unknown
+    private var lastCameraAt = Date.distantPast
+    private var lastCheckAt = Date.distantPast
+    private var lastSavedAt = Date.distantPast
+    private var lastBrowserRead = Date.distantPast
+    private var lastTitleRead = Date.distantPast
+    private var lastImageRead = Date.distantPast
+    private var recognizedPID: pid_t?
+    private var activeChrome: Reading?
+    private var stableName: String?
+
+    private func watch(_ center: NotificationCenter, _ name: Notification.Name,
+                       _ block: @escaping @MainActor (AppModel) -> Void) {
+        observers.append(center.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { block(self) } }
+        })
+    }
+
+    @objc private func lockNotice(_ note: Notification) {
+        let locked = note.name.rawValue == "com.apple.screenIsLocked"
+        if locked { pauseForSystem("lock") } else { resumeFromSystem("lock") }
+    }
+
+    func watchLifecycle() {
+        guard observers.isEmpty else { return }
+        let workspace = NSWorkspace.shared.notificationCenter
+        watch(workspace, NSWorkspace.didActivateApplicationNotification) { $0.inspectFront() }
+        watch(workspace, NSWorkspace.willSleepNotification) { $0.pauseForSystem("sleep") }
+        watch(workspace, NSWorkspace.didWakeNotification) { $0.resumeFromSystem("sleep") }
+        watch(workspace, NSWorkspace.screensDidSleepNotification) { $0.pauseForSystem("display") }
+        watch(workspace, NSWorkspace.screensDidWakeNotification) { $0.resumeFromSystem("display") }
+        watch(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.pauseForSystem("session") }
+        watch(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.resumeFromSystem("session") }
+        let distributed = DistributedNotificationCenter.default()
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            distributed.addObserver(self, selector:#selector(lockNotice(_:)), name:Notification.Name(name),
+                                    object:nil, suspensionBehavior:.deliverImmediately)
+        }
+        watch(.default, NSApplication.willTerminateNotification) { model in
+            model.pauseForSystem("terminate")
+            model.flush()
+        }
+    }
+
     func start() {
-        if running { return }
+        guard !running else { return }
         running = true
+        UserDefaults.standard.set(true, forKey: "measureOnOpen")
         status = "측정을 시작하는 중"
         day = today
+        reload()
         activity = ProcessInfo.processInfo.beginActivity(
-            options: .userInitiatedAllowingIdleSystemSleep, reason: "1분마다 공부 시간 측정")
-        loop = Task {
-            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
-                _ = await AVCaptureDevice.requestAccess(for: .video)
-            }
-            if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "공부 시간 자동 측정")
+        requestCameraIfNeeded()
+        lastShareAt = .distantPast
+        lastCheckAt = .distantPast
+        inspectFront()
+        loop = Task { [weak self] in
             while !Task.isCancelled {
-                let measuredAt = Date().timeIntervalSince1970
-                await measure()
-                let delay = Schedule.delay(measuredAt: measuredAt, now: Date().timeIntervalSince1970)
-                try? await Task.sleep(for: .seconds(delay))
+                do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                guard let self else { break }
+                self.inspectFront()
             }
         }
     }
@@ -93,83 +249,351 @@ final class AppModel: ObservableObject {
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         running = false
+        UserDefaults.standard.set(false, forKey: "measureOnOpen")
+        endObservation(at:MeterInstant())
+        if clock.pending.isEmpty { health.reset() }
         status = "멈춤"
     }
 
-    /// 날짜가 바뀌었을 때 오늘을 보고 있었다면 새 날짜로 넘긴다. 지난 날을 보던 중이면 그대로 둔다.
+    private func invalidateSource() {
+        epoch += 1
+        probe?.cancel()
+        probe = nil
+        activeChrome = nil
+        stableName = nil
+        recognizedPID = nil
+        frontPID = nil
+        lastBrowserRead = .distantPast
+        lastTitleRead = .distantPast
+    }
+
+    private func endObservation(at now: MeterInstant) {
+        invalidateSource()
+        cancelPresenceCheck()
+        clock.transition(to:nil,at:now)
+        flush()
+        run.reset()
+        lastSample = nil
+        lastCategory = nil
+        studyingUntil = nil
+        reload()
+    }
+
+    private func pauseForSystem(_ reason: String) {
+        let wasActive = suspended.isEmpty
+        suspended.insert(reason)
+        guard running, wasActive else { return }
+        endObservation(at:MeterInstant())
+        status = "다음 측정 대기 중"
+    }
+
+    private func resumeFromSystem(_ reason: String) {
+        suspended.remove(reason)
+        if running && suspended.isEmpty {
+            followToday()
+            inspectFront()
+        }
+    }
+
     func followToday() {
         let now = today
         if now == lastToday { return }
         if day == lastToday { day = now }
+        let prior = lastToday
         lastToday = now
+        lastShareAt = .distantPast
+        if running {
+            clock.transition(to:clock.current,at:MeterInstant())
+            flush()
+        }
+        if let previous = try? store.load(day:prior) { history.set(prior, records: previous) }
+        run.reset()
+        lastSample = nil
+        lastCategory = nil
+        studyingUntil = nil
+        todayStudy = 0
+        if running { status = "다음 측정 대기 중" }
         reload()
     }
 
-    // MARK: 1분에 한 번
-
-    private func measure() async {
-        refreshPermissions()
-        followToday()
-        let now = Date()
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: now)
-        let time = MinuteRecord.timeText(parts.hour! * 60 + parts.minute!)
-        let recordDay = StudyDay.key(now)
-        do {
-            rules = try store.loadRules()
-        } catch {
-            problem = "rules.json을 읽을 수 없어 이전 규칙을 쓰고 있어요."
-        }
-        let record = await judge(time: time)
-        if Task.isCancelled { return }
-        do {
-            try store.append(record, day: recordDay)
-            let name = record.title.isEmpty ? record.app : record.title
-            status = name.isEmpty ? "\(time) \(record.category.label)" : "\(time) \(record.category.label) · \(name)"
-        } catch {
-            problem = "\(recordDay) 기록을 저장하지 못했어요: \(error.localizedDescription)"
-        }
-        reload()
-    }
-
-    private func judge(time: String) async -> MinuteRecord {
-        func result(_ category: Category, _ reason: String, _ info: ScreenInfo? = nil) -> MinuteRecord {
-            MinuteRecord(time: time, category: category, app: info?.app ?? "", title: info?.title ?? "", reason: reason)
-        }
-        if ScreenSensor.isLocked() { return result(.away, "화면 잠김") }
-
-        let window = ScreenSensor.frontWindow()
-        if Classifier.needsCamera(idleSeconds: ScreenSensor.idleSeconds()) {
-            let presence = await camera.check(cameraID: currentCamera?.id)
-            switch presence {
-            case .present: cameraResult = "\(time) 사람 보임"
-            case .absent: cameraResult = "\(time) 사람 안 보임"
-            case .unknown: cameraResult = "\(time) 카메라를 쓸 수 없음"
+    // Synchronous commits on stop, sleep, switch and quit. For a stable app
+    // batch writes, keeping the original start point through every checkpoint.
+    private func flush() {
+        let days = Set(clock.pending.map(\.day)).sorted()
+        guard !days.isEmpty else { return }
+        var success = Set<String>()
+        lastSavedAt = Date()
+        for key in days {
+            let pieces = clock.pending.filter { $0.day == key }
+            do {
+                let indexed = try store.commit(pieces,day:key,titles:chatTitles)
+                success.insert(key)
+                if pieces.contains(where: { $0.row.isChatStudy && $0.chat != nil }) {
+                    chatWriteError = !indexed
+                    health.observe(.titles,failed:!indexed,at:lastSavedAt)
+                }
+                for piece in pieces where key == today { run.observe(piece.row,day:key) }
+                if key != today, let rows = try? store.load(day:key) { history.set(key,records:rows) }
+            } catch {
+                run.reset()
             }
-            if !Classifier.isAtDesk(presence: presence, idleSeconds: ScreenSensor.idleSeconds()) {
-                return result(.away, presence == .unknown ? "카메라 없음, 입력 없음" : "얼굴이 안 보임")
+        }
+        clock.committed(through:success)
+        health.observe(.storage,failed:!clock.pending.isEmpty,at:lastSavedAt)
+    }
+
+    private func use(_ next: Reading?, at point: MeterInstant, force: Bool = false) {
+        let date = point.date
+        let changed = next != clock.current
+        let continuous = clock.transition(to:next,at:point)
+        if !continuous { run.reset() }
+        let residual = (history.days[today]?.studyMS ?? 0) % 60_000
+        guard force || changed || !continuous || status == "측정을 시작하는 중" ||
+              (!clock.pending.isEmpty && abs(date.timeIntervalSince(lastSavedAt)) >= 20) ||
+              (clock.studyMS + residual >= 60_000 && health.issue != .storage) ||
+              (next != nil && lastCategory == nil) else { return }
+        flush()
+        if let row = next?.row {
+            if row.category != .study { run.reset() }
+            studyingUntil = row.category == .study ? date.addingTimeInterval(85) : nil
+            lastSample = date
+            lastCategory = row.category
+            let name = Activity(app:row.app,title:row.title,category:row.category,minutes:0).displayName
+            let stamp = MinuteRecord.timeText((point.ms / 60_000 + 540) % 1440)
+            status = [stamp,row.category.label,row.app.isEmpty ? "" : name].filter { !$0.isEmpty }.joined(separator:"  ")
+        } else {
+            studyingUntil = nil
+            run.reset()
+            lastSample = nil
+            lastCategory = nil
+            status = "다른 앱으로 전환하면 측정해요"
+        }
+        reload()
+    }
+
+    private func cancelPresenceCheck() {
+        cameraTask?.cancel()
+        cameraTask = nil
+        camera.cancelCheck()
+        presence = .unknown
+    }
+
+    private func atDesk(idle: Double, now: Date) -> Bool {
+        if !Classifier.needsCamera(idleSeconds:idle) {
+            if cameraTask != nil { cancelPresenceCheck() }
+            presence = .unknown
+            if cameraResult != "입력 있음, 카메라 안 켬" { cameraResult = "입력 있음, 카메라 안 켬" }
+            return true
+        }
+        if useCamera && cameraTask == nil && abs(now.timeIntervalSince(lastCameraAt)) >= 60 {
+            lastCameraAt = now
+            let id = currentCamera?.id
+            cameraTask = Task { [weak self, camera] in
+                guard !Task.isCancelled else { return }
+                let observation = await camera.check(cameraID:id)
+                guard let self, !Task.isCancelled else { return }
+                self.cameraTask = nil
+                guard self.running, self.suspended.isEmpty, !InputActivity.isLocked() else { return }
+                self.presence = observation
+                self.health.observe(.camera, failed:observation == .unknown, at:Date())
+                switch observation {
+                case .present: self.cameraResult = "사람 보임"
+                case .absent: self.cameraResult = "사람 안 보임"
+                case .unknown: self.cameraResult = "카메라를 쓸 수 없음"
+                }
+                self.inspectFront()
+            }
+        }
+        return Classifier.isAtDesk(presence:useCamera ? presence : .unknown, idleSeconds:idle)
+    }
+
+    private func inspectFront() {
+        guard running else { return }
+        #if PREVIEW
+        return
+        #else
+        if InputActivity.isLocked() {
+            if !suspended.contains("lockedSession") { pauseForSystem("lockedSession") }
+            return
+        }
+        // An explicit lock event stays in force until its matching unlock.
+        suspended.remove("lockedSession")
+        guard suspended.isEmpty else { return }
+        followToday()
+        let now = MeterInstant()
+        let date = now.date
+        if abs(date.timeIntervalSince(lastCheckAt)) >= 30 {
+            lastCheckAt = date
+            refreshPermissions()
+            do {
+                rules = try store.loadRules()
+                appChoices = try store.loadAppChoices()
+                if problem == "분류 설정을 읽을 수 없어 이전 기준을 사용해요." { problem = nil }
+            } catch { problem = "분류 설정을 읽을 수 없어 이전 기준을 사용해요." }
+            if CGPreflightScreenCaptureAccess() { health.observe(.screen,failed:false,at:date) }
+        }
+        let app = NSWorkspace.shared.frontmostApplication
+        let pid = app?.processIdentifier
+        let switched = pid != frontPID
+        if switched {
+            invalidateSource()
+            frontPID = pid
+        }
+        guard let front = app, pid != ProcessInfo.processInfo.processIdentifier else {
+            use(nil,at:now)
+            return
+        }
+        guard atDesk(idle:InputActivity.idleSeconds(),now:date) else {
+            if probe != nil || clock.current?.row.category != .away { invalidateSource() }
+            use(Reading(.away, presence == .absent ? "얼굴이 안 보임" : "입력 없음"),at:now)
+            return
+        }
+        let id = front.bundleIdentifier
+        if id == "com.google.Chrome" {
+            if let recent = activeChrome { use(recent,at:now) }
+            else if switched || clock.current?.row.category == .away {
+                // End the previous app immediately. Resolve this short gap only
+                // when Chrome replies for the same foreground generation.
+                clock.transition(to:nil,at:now)
+                flush()
+            }
+            if probe == nil && abs(date.timeIntervalSince(lastBrowserRead)) >= 1.8 {
+                lastBrowserRead = date
+                readChrome(front)
+            }
+            return
+        }
+        if switched { health.observe(.chrome,failed:false,at:date) }
+        let (category, reason, source) = Classifier.application(app:front.localizedName ?? "",bundleID:id,rules:rules)
+        func native(_ type: Category, _ reason: String, _ title: String? = nil) -> Reading {
+            Reading(type,reason,app:source.app,bundle:id,chat:title)
+        }
+        if category == .study && source.app == "ChatGPT" && chatTitles != nil {
+            if abs(date.timeIntervalSince(lastTitleRead)) >= 1.8 {
+                lastTitleRead = date
+                stableName = ChatWindow.read(front)
+                health.observe(.screen, failed: !CGPreflightScreenCaptureAccess() && !AXIsProcessTrusted(), at:date)
+            }
+            use(native(category,reason,stableName),at:now)
+        } else if category == .unclear, let chosen = appChoices.category(for:id,app:source.app) {
+            use(native(chosen,"앱 분류 설정"),at:now)
+        } else if WindowStudy.eligible(app:source.app,bundleID:id,classification:category) {
+            let allowed = CGPreflightScreenCaptureAccess()
+            health.observe(.screen,failed:!allowed,at:date)
+            use(allowed && recognizedPID == pid ? native(.study,"학습 자료 인식") : native(category,reason),at:now)
+            if allowed && probe == nil && abs(date.timeIntervalSince(lastImageRead)) >= 60 {
+                lastImageRead = date
+                let generation = epoch
+                probe = Task { [weak self] in
+                    let learned = await WindowStudy.recognizesStudy(pid:front.processIdentifier)
+                    guard let self, self.epoch == generation, !Task.isCancelled else { return }
+                    self.probe = nil
+                    self.recognizedPID = learned ? front.processIdentifier : nil
+                    self.inspectFront()
+                }
             }
         } else {
-            cameraResult = "\(time) 입력 있음, 카메라 안 켬"
+            use(native(category,reason),at:now)
         }
-        guard let window else { return result(.unclear, "열린 창 없음") }
-        if let (category, reason) = Classifier.classifyByTitle(window.info, rules: rules) {
-            return result(category, reason, window.info)
+        #endif
+    }
+
+    private func readChrome(_ front: NSRunningApplication) {
+        let generation = epoch
+        let allowTitles = chatTitles != nil
+        probe = Task { [weak self,sites] in
+            let result = await ChromeSensor.read { host in allowTitles && sites.category(for:host) == .study }
+            guard let self, self.epoch == generation, !Task.isCancelled else { return }
+            self.probe = nil
+            guard self.running, self.suspended.isEmpty, !InputActivity.isLocked(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier else { return }
+            var host: String?, name: String?
+            let failed: Bool
+            switch result {
+            case .conversation(let domain,let title): host = domain; name = title; failed = false
+            case .host(let domain): host = domain; failed = false
+            case .privateTab, .unsupported: failed = false
+            case .unavailable, .denied: failed = true
+            }
+            let now = MeterInstant()
+            self.health.observe(.chrome,failed:failed,at:now.date)
+            let (category,reason,source) = Classifier.chrome(host,sites:self.sites)
+            let reading = Reading(category,reason,app:source.app,domain:source.domain,chat:name)
+            if self.activeChrome == nil, !failed, host != nil {
+                self.clock.resolveChrome(reading,at:now)
+            }
+            let first = self.activeChrome == nil
+            self.activeChrome = reading
+            self.use(reading,at:now,force:first)
         }
-        let text = await ScreenSensor.readText(windowID: window.id)
-        let (category, reason) = Classifier.classifyByScreenText(text, rules: rules)
-        return result(category, reason, window.info)
     }
 
     // MARK: 보기와 고치기
 
-    func reload() {
-        do {
-            records = try store.load(day: day)
-            todayStudy = Summary(day == today ? records : try store.load(day: today)).minutes(.study)
-        } catch {
-            records = []
-            problem = "\(day) 기록 파일이 깨져 읽을 수 없어요. 파일은 그대로 두었어요."
+    private var lastShareAt = Date.distantPast
+    private var delayedShare: Task<Void, Never>?
+    private func shareLatest() {
+        delayedShare?.cancel()
+        delayedShare = nil
+        let key = today
+        guard historyReady else { return }
+        guard let metrics = history.days[key] else { friends.suspendUpdates(); return }
+        lastShareAt = Date()
+        friends.update(day:key,minutes:metrics.study,studyingUntil:studyingUntil,runMinutes:sharedRun,
+                       weekMinutes:history.weekTotal(through:key), tierUnits:tierToShare)
+    }
+    private func scheduleShare(runMinutes: Int?) {
+        sharedRun = runMinutes
+        let wait = 10 + lastShareAt.timeIntervalSinceNow
+        guard running, suspended.isEmpty, wait > 0, wait <= 10 else { shareLatest(); return }
+        guard delayedShare == nil else { return }
+        delayedShare = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(wait)) } catch { return }
+            self?.shareLatest()
         }
+    }
+
+    func reload() {
+        let current = today
+        var runNow: Int?
+        do {
+            let todaysRecords = try store.load(day: current)
+            if day == current { records = todaysRecords }
+            history.set(current, records:todaysRecords)
+            todayStudy = history.days[current]?.study ?? 0
+            runNow = run.minutes(day:current, records:todaysRecords)
+            if problem == "\(current) 기록을 읽을 수 없어요. 파일은 그대로 두었어요." { problem = nil }
+        } catch {
+            if day == current { records = [] }
+            history.days.removeValue(forKey: current)
+            history.unreadable.insert(current)
+            problem = "\(current) 기록을 읽을 수 없어요. 파일은 그대로 두었어요."
+            delayedShare?.cancel()
+            delayedShare = nil
+            friends.suspendUpdates()
+        }
+        if day != current {
+            do {
+                records = try store.load(day: day)
+                history.set(day, records:records)
+                if problem == "\(day) 기록을 읽을 수 없어요. 파일은 그대로 두었어요." { problem = nil }
+            } catch {
+                records = []
+                history.days.removeValue(forKey: day)
+                history.unreadable.insert(day)
+                problem = "\(day) 기록을 읽을 수 없어요. 파일은 그대로 두었어요."
+            }
+        }
+        streak = history.streak(through:current)
+        updateTier()
+        if history.days[current] != nil { scheduleShare(runMinutes:runNow) }
+    }
+
+    func showDay(_ key: String) {
+        guard key <= today else { return }
+        problem = nil
+        day = key
+        reload()
     }
 
     func moveDay(_ amount: Int) {
@@ -180,26 +604,29 @@ final class AppModel: ObservableObject {
         reload()
     }
 
-    /// 같은 창의 기록을 모두 고치고, 다음부터도 이렇게 판정한다.
+    /// 일반 수정은 선택한 날에만 적용한다.
     func correct(_ item: Activity, to category: Category) {
-        edit { record in
-            if record.category != .away && record.app == item.app && record.title == item.title {
-                record.category = category
-                record.reason = "직접 고침"
-            }
-        }
-        do {
-            rules = try store.loadRules()
-            rules.corrections[Classifier.correctionKey(app: item.app, title: item.title)] = category
-            try store.saveRules(rules)
-        } catch {
-            problem = "규칙을 저장하지 못했어요. rules.json을 확인해 주세요."
+        do { try applyCorrection(item, to: category, rememberSite: false) }
+        catch { problem = "고친 내용을 저장하지 못했어요." }
+    }
+
+    func applyApplicationCorrection(_ item: Activity, to category: Category) throws {
+        defer { reload() }
+        appChoices = try store.correctApplication(item, on:day, to:category, remember:true)
+    }
+
+    func applyCorrection(_ item: Activity, to category: Category, rememberSite: Bool) throws {
+        defer { reload() }
+        if let updated = try store.correctActivity(item, on: day, to: category, rememberSite: rememberSite) {
+            sites = updated
         }
     }
 
     /// 이어진 구간 하나만 고친다. 종이에 공부했는데 "자리 비움"이 된 경우에 쓴다.
-    func correctRun(_ range: ClosedRange<Int>, to category: Category) {
+    func correctRun(_ range: ClosedRange<Int>, to category: Category, matching source: MinuteRecord? = nil) {
         edit { record in
+            if let source, (record.app != source.app || record.title != source.title ||
+                source.category != record.category || source.bundleID != record.bundleID) { return }
             if range.contains(record.position) {
                 record.category = category
                 record.reason = "직접 고침"
@@ -218,15 +645,31 @@ final class AppModel: ObservableObject {
         reload()
     }
 
-    func openRules() {
-        do { _ = try store.loadRules() } catch { problem = "rules.json 형식이 잘못됐어요. 열어서 고쳐 주세요." }
-        let editor = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        NSWorkspace.shared.open([store.rulesURL], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    func saveSites(_ value: SiteRules) throws {
+        try store.saveSites(value)
+        sites = value
+    }
+
+    func setCamera(_ on: Bool) {
+        if !on {
+            cancelPresenceCheck()
+            health.observe(.camera,failed:false,at:Date())
+        }
+        useCamera = on
+        requestCameraIfNeeded()
+    }
+
+    private func requestCameraIfNeeded() {
+        if useCamera && AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            Task {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+                refreshPermissions()
+            }
+        }
     }
 
     func refreshPermissions() {
         cameraAllowed = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-        screenAllowed = CGPreflightScreenCaptureAccess()
         cameras = CameraSensor.cameras()
     }
 

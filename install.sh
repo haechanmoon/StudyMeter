@@ -1,14 +1,24 @@
 #!/bin/zsh
-# 빌드해서 내 응용 프로그램 폴더(~/Applications)에 설치하고 다시 켠다.
-set -e
+# Local source build. Never erase data, reset privacy permissions, or force quit an active timer.
+set -euo pipefail
 cd "$(dirname "$0")"
 ./build.sh
-pkill -x StudyMeter || true
-while pgrep -x StudyMeter >/dev/null; do sleep 0.2; done
-mkdir -p ~/Applications
-rm -rf ~/Applications/StudyMeter.app
-mv build/StudyMeter.app ~/Applications/StudyMeter.app
-# 새로 빌드하면 예전 권한이 맞지 않으므로 이 앱의 권한만 지우고 다시 묻게 한다.
-tccutil reset Camera local.studymeter || true
-tccutil reset ScreenCapture local.studymeter || true
-open ~/Applications/StudyMeter.app
+ROOT="$HOME/Applications"
+LIVE="$ROOT/StudyMeter.app"
+mkdir -p "$ROOT"
+if pgrep -x StudyMeter >/dev/null; then
+    echo '기존 StudyMeter를 ⌘Q로 종료한 뒤 다시 실행하세요.'
+    exit 1
+fi
+BACKUP=$(mktemp -d "$ROOT/.studymeter-backup.XXXXXXXX")
+ditto build/StudyMeter.app "$BACKUP/new.bundle"
+codesign --verify --strict --deep "$BACKUP/new.bundle"
+if [[ -e "$LIVE" ]]; then
+   [[ "$(plutil -extract CFBundleIdentifier raw -o - "$LIVE/Contents/Info.plist")" = local.studymeter ]]
+   mv "$LIVE" "$BACKUP/previous.bundle"
+fi
+if ! mv "$BACKUP/new.bundle" "$LIVE"; then
+   if [[ -d "$BACKUP/previous.bundle" ]]; then mv "$BACKUP/previous.bundle" "$LIVE"; fi
+   exit 1
+fi
+open "$LIVE"

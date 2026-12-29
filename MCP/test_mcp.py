@@ -1,5 +1,7 @@
 import hashlib, json, os, subprocess, sys, tempfile
 from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 SERVER = str(Path(__file__).parent / "studymeter_mcp.py")
 failures = 0
 def check(name, ok):
@@ -50,5 +52,66 @@ with tempfile.TemporaryDirectory() as d:
     check("missing folder", call(d + "/none", "list_study_days")[0]["days"] == [])
     after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(d).iterdir()}
     check("nothing was changed", before == after)
+def slice_row(time, start, ms, category="study", **extra):
+    return dict(rec(time, category), offsetMS=start, durationMS=ms, **extra)
+
+
+with tempfile.TemporaryDirectory() as d:
+    key = "2026-02-10"
+    rows = [
+        slice_row("10:00", 0, 25_000),
+        slice_row("10:00", 25_000, 35_000),
+        slice_row("10:00", 1, 55_000),  # overlaps the two valid slices
+        slice_row("10:01", 0, 14_000),
+        slice_row("10:01", 14_000, 46_000, "distract"),
+        slice_row("10:02", 0, 10_000, "distract"),
+        slice_row("10:02", 10_000, 50_000),
+        slice_row("10:03", 0, 35_000),
+        slice_row("10:03", 36_000, 24_000),  # a one-second gap
+        slice_row("10:04", 0, 60_001),
+        slice_row("25:00", 0, 60_000),
+        dict(rec("10:04", "study"), offsetMS=0),
+    ]
+    Path(d, key + ".json").write_text(json.dumps(rows))
+    day, _ = call(d, "get_study_day", day=key)
+    check("slice totals and exact desk ratio", (day["study_minutes"], day["distract_minutes"],
+          day["at_desk_minutes"], day["study_percent_of_desk"]) == (3, 0, 3, 77))
+    check("short sessions grouped by hour and activity", day["study_minutes_by_hour"] == {"10": 3}
+          and day["top_study"] == [{"name": "Coin Change - LeetCode (Chrome)", "minutes": 3}])
+    check("same rounded minute but correct longest block", day["longest_study_block"] ==
+          {"start": "10:02", "end": "10:03", "category": "study", "minutes": 1})
+    check("slice gaps split and continuous category switches count at desk",
+          len(day["timeline"]) == 4 and day["dashboard_meter"]["first"] == "10:00")
+    rows = [slice_row("23:59", 30_000, 30_000), rec("00:00", "study"), slice_row("00:01", 0, 40_000)]
+    Path(d, key + ".json").write_text(json.dumps(rows))
+    day, _ = call(d, "get_study_day", day=key)
+    check("mixed legacy and new samples, under three minutes",
+          day["dashboard_meter"]["first"] is None and day["longest_study_block"]["minutes"] == 2)
+
+with tempfile.TemporaryDirectory() as d:
+    rows = [dict(rec("08:00", "study", "private conversation"), app="ChatGPT"),
+            dict(rec("08:01", "study", "private session"), bundleID="com.openai.codex"),
+            dict(rec("08:02", "study", "private command"), app="Terminal"),
+            rec("08:03", "study", "private web chat - ChatGPT")]
+    folder = Path(d, "ChatTitles.noindex")
+    folder.mkdir()
+    hidden = folder / "2026-03-03.json"
+    hidden.write_text(json.dumps([rec("08:03", "study", "private index data")]))
+    Path(d, "2026-03-03.json").symlink_to(hidden)
+    Path(d, "2026-03-04.json").write_text(json.dumps(rows))
+    day, _ = call(d, "get_study_day", day="2026-03-04")
+    check("no ChatGPT or terminal titles", "private" not in json.dumps(day) and day["study_minutes"] == 4)
+    check("never enter sidecar files", call(d, "list_study_days")[0]["days"] == ["2026-03-04"]
+          and call(d, "get_study_day", day="2026-03-03")[0]["recorded"] is False)
+
+with tempfile.TemporaryDirectory() as d:
+    today = (datetime.now(ZoneInfo("Asia/Seoul")) - timedelta(hours=5)).date()
+    for key in [today, today - timedelta(days=1)]:
+        Path(d, key.isoformat() + ".json").write_text(json.dumps([slice_row("10:00", 0, 32_000)]))
+    period, _ = call(d, "get_study_period", days=2)
+    check("Seoul study date, combine subminute fractions across days",
+          period["to"] == today.isoformat() and period["total"]["study_minutes"] == 1
+          and [row["study_minutes"] for row in period["per_day"]] == [0, 0]
+          and period["study_minutes_by_hour"] == {"10": 1})
 print("ALL PASSED" if failures == 0 else "%d FAILED" % failures)
 sys.exit(failures > 0)

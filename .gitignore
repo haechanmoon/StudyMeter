@@ -6,3 +6,18 @@ Dashboard/original.html
 # 공부 기록이 실수로 올라가지 않게
 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9].json
 rules.json
+
+# Local state and deployment files
+LocalOnly/
+legacy/
+Resources/MeterCloud.plist
+*.pem
+*.p12
+*.key
+.env*
+Private/
+ChatTitles.noindex/
+app-choices.json
+sites.json
+tier-transfer.json
+__pycache__/

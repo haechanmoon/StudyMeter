@@ -8,8 +8,8 @@ enum Category: String, Codable, CaseIterable {
     var label: String {
         switch self {
         case .study: return "공부"
-        case .distract: return "딴짓"
-        case .unclear: return "애매함"
+        case .distract: return "제외"
+        case .unclear: return "확인 필요"
         case .away: return "자리 비움"
         }
     }
@@ -17,13 +17,39 @@ enum Category: String, Codable, CaseIterable {
 
 enum Presence { case present, absent, unknown }
 
-/// 1분에 하나씩 쌓이는 기록. 사진과 화면 글자는 저장하지 않는다.
+/// title은 기존 기록과의 호환을 위한 키다. 새 기록은 Chrome 도메인만 이 키에 저장한다.
 struct MinuteRecord: Codable, Equatable {
     var time: String      // "14:03"
     var category: Category
     var app: String
     var title: String
     var reason: String
+    // A legacy row owns the entire minute. New rows are non-overlapping slices
+    // within it. No conversation title or window text belongs to this file.
+    var bundleID: String? = nil
+    var offsetMS: Int? = nil
+    var durationMS: Int? = nil
+    var elapsed: Int { durationMS ?? 60_000 }
+    var startMS: Int { position * 60_000 + (offsetMS ?? 0) }
+    var endMS: Int { startMS + elapsed }
+    var titleKey: String { offsetMS.map { time + "/" + String($0) } ?? time }
+
+    static let clockMinutes = Dictionary(uniqueKeysWithValues: (0..<1440).map { (timeText($0), $0) })
+    static func validated(_ input: [MinuteRecord]) -> [MinuteRecord] {
+        var ends = [String:Int]()
+        var rows = [MinuteRecord]()
+        rows.reserveCapacity(input.count)
+        for row in input {
+            let offset = row.offsetMS ?? 0
+            guard clockMinutes[row.time] != nil, (0..<60_000).contains(offset),
+                  (row.durationMS == nil) == (row.offsetMS == nil),
+                  row.elapsed > 0, row.elapsed <= 60_000 - offset,
+                  offset >= (ends[row.time] ?? 0) else { continue }
+            ends[row.time] = offset + row.elapsed
+            rows.append(row)
+        }
+        return rows
+    }
 
     var minuteOfDay: Int {
         let parts = time.split(separator: ":").compactMap { Int($0) }
@@ -43,49 +69,31 @@ struct MinuteRecord: Codable, Equatable {
     }
 }
 
+// Older rules files may also contain keywords or title corrections. Decoding
+// only these two lists keeps those files usable without applying old matches.
 struct Rules: Codable, Equatable {
     var studyApps: [String]
-    var studyKeywords: [String]
     var distractApps: [String]
-    var distractKeywords: [String]
-    var corrections: [String: Category]   // 내가 직접 고친 것. "앱|창 제목" -> 분류
 
+    static let personalApps = ["터미널", "Terminal", "ChatGPT"]
     static let standard = Rules(
-        studyApps: ["IntelliJ IDEA", "IntelliJ IDEA CE", "Code", "Visual Studio Code", "Anki"],
-        studyKeywords: ["leetcode", "neetcode", "baekjoon", "백준", "programmers", "프로그래머스",
-                        "hackerrank", "solved.ac", "algorithm", "알고리즘", "자료구조", "data structure",
-                        "코딩테스트", "코딩 테스트", "coding interview", "live coding", "time complexity",
-                        "binary tree", "linked list", "dynamic programming", "sliding window", "two pointer",
-                        "hashmap", "java", "자바", "강의", "lecture", "tutorial"],
-        distractApps: ["KakaoTalk", "카카오톡", "Messages", "메시지", "Discord", "TV", "Steam"],
-        distractKeywords: ["youtube", "netflix", "넷플릭스", "instagram", "tiktok", "twitch", "치지직",
-                           "reddit", "facebook", "/ x", "웹툰", "webtoon", "쿠팡", "coupang", "tving", "티빙"],
-        corrections: [:])
+        studyApps: ["IntelliJ IDEA", "IntelliJ IDEA CE", "Code", "Visual Studio Code", "Anki"] + personalApps,
+        distractApps: ["KakaoTalk", "카카오톡", "Messages", "메시지", "Discord", "TV", "Steam"])
 }
 
-struct ScreenInfo {
-    var app: String
-    var title: String
+struct ActivitySource {
+    let app: String
+    let domain: String
+
+    init(app: String, domain: String = "") {
+        self.app = app
+        self.domain = domain
+    }
 }
 
 enum Classifier {
     static func normalize(_ text: String) -> String {
         text.precomposedStringWithCanonicalMapping.lowercased()
-    }
-
-    /// 유튜브의 "(3) 제목" 같은 알림 숫자를 떼어 같은 창으로 묶는다.
-    static func cleanTitle(_ title: String) -> String {
-        title.replacingOccurrences(of: #"^\(\d+\+?\)\s*"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func correctionKey(app: String, title: String) -> String {
-        normalize(app) + "|" + normalize(title)
-    }
-
-    static func matches(_ text: String, _ keywords: [String]) -> [String] {
-        let target = normalize(text)
-        return keywords.filter { !$0.isEmpty && target.contains(normalize($0)) }
     }
 
     static func containsApp(_ app: String, _ list: [String]) -> Bool {
@@ -106,34 +114,46 @@ enum Classifier {
         idleSeconds >= 60
     }
 
-    /// 앱과 창 제목만으로 판정한다. 모르겠으면 nil.
-    static func classifyByTitle(_ screen: ScreenInfo, rules: Rules) -> (Category, String)? {
-        let key = correctionKey(app: screen.app, title: screen.title)
-        if let corrected = rules.corrections[key] {
-            return (corrected, "직접 고친 분류")
-        }
-        if let word = matches(screen.title, rules.studyKeywords).first {
-            return (.study, "제목: \(word)")
-        }
-        if containsApp(screen.app, rules.distractApps) {
-            return (.distract, "앱: \(screen.app)")
-        }
-        if let word = matches(screen.title, rules.distractKeywords).first {
-            return (.distract, "제목: \(word)")
-        }
-        if containsApp(screen.app, rules.studyApps) {
-            return (.study, "앱: \(screen.app)")
-        }
+    // Avoid collecting terminal paths, commands or conversation titles.
+    static func personalStudyName(app: String, bundleID: String?, rules: Rules) -> String? {
+        if containsApp(app, rules.distractApps) || SiteRules.isExcludedApp(app) { return nil }
+        let name = normalize(app)
+        if bundleID == "com.apple.Terminal" || name == "terminal" || name == "터미널" { return "터미널" }
+        if bundleID == "com.openai.chat" || bundleID == "com.openai.codex" || name == "chatgpt" { return "ChatGPT" }
         return nil
     }
 
-    /// 제목으로 모를 때만 화면 글자를 본다. 우연을 줄이려고 공부 단어가 2개 이상이어야 한다.
-    static func classifyByScreenText(_ text: String, rules: Rules) -> (Category, String) {
-        let found = matches(text, rules.studyKeywords)
-        if found.count >= 2 {
-            return (.study, "화면 글자: \(found.prefix(2).joined(separator: ", "))")
+    static func isChrome(_ name: String) -> Bool {
+        containsApp(name, ["Google Chrome", "Chrome", "Google Chrome Beta", "Google Chrome Canary", "Google Chrome Dev"])
+    }
+
+    // Chrome is classified by the current tab's host only.
+    static func chrome(_ host: String?, sites: SiteRules) -> (Category, String, ActivitySource) {
+        let domain = host.flatMap(SiteRules.host)
+        let info = ActivitySource(app: "Google Chrome", domain: domain ?? "")
+        guard let domain else { return (.unclear, "사이트 확인 불가", info) }
+        switch sites.category(for: domain) {
+        case .study: return (.study, "공부 사이트", info)
+        case .distract: return (.distract, "제외 사이트", info)
+        default: return (.unclear, "미등록 사이트", info)
         }
-        return (.unclear, "공부인지 알 수 없음")
+    }
+
+    static func application(app: String, bundleID: String?, rules: Rules) -> (Category, String, ActivitySource) {
+        let source = ActivitySource(app: app)
+        if bundleID == "com.google.Chrome" || isChrome(app) {
+            return (.unclear, "사이트 확인 불가", source)
+        }
+        if bundleID == "com.tinyspeck.slackmacgap" || SiteRules.isExcludedApp(app) || containsApp(app, rules.distractApps) {
+            return (.distract, "제외 앱", source)
+        }
+        if let name = personalStudyName(app: app, bundleID: bundleID, rules: rules) {
+            return (.study, "공부 앱", ActivitySource(app: name))
+        }
+        if !app.isEmpty && containsApp(app, rules.studyApps) {
+            return (.study, "공부 앱", source)
+        }
+        return (.unclear, "미등록 앱", source)
     }
 }
 
@@ -142,20 +162,38 @@ struct Activity: Identifiable, Equatable {
     var title: String
     var category: Category
     var minutes: Int
+    var remainderMS = 0
+    var totalMS: Int { minutes * 60_000 + remainderMS }
+    mutating func add(_ ms: Int) {
+        let value = totalMS + ms
+        minutes = value / 60_000
+        remainderMS = value % 60_000
+    }
+    var durationLabel: String { minutes == 0 && remainderMS > 0 ? "1분 미만" : Summary.durationText(minutes) }
     var id: String { "\(category.rawValue)|\(app)|\(title)" }
+    var displayName: String {
+        guard !title.isEmpty else { return app.isEmpty ? "확인할 수 없는 앱" : app }
+        guard Classifier.isChrome(app) else { return title }
+        let names = ["codetree.ai": "코드트리", "acmicpc.net": "백준", "programmers.co.kr": "프로그래머스",
+                     "toss.tech": "토스 테크",
+                     "leetcode.com": "LeetCode", "inflearn.com": "인프런", "youtube.com": "YouTube",
+                     "github.com": "GitHub", "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "slack.com": "Slack"]
+        if title == UserDefaults.standard.string(forKey: "studyRoomHost") { return "토스 가자!" }
+        return names[title.hasPrefix("www.") ? String(title.dropFirst(4)) : title] ?? title
+    }
 }
 
 struct Summary: Equatable {
     var counts: [Category: Int] = [:]
 
     init(_ records: [MinuteRecord]) {
-        for record in records {
-            counts[record.category, default: 0] += 1
+        for record in MinuteRecord.validated(records) {
+            counts[record.category, default: 0] += record.elapsed
         }
     }
 
-    func minutes(_ category: Category) -> Int { counts[category] ?? 0 }
-    var desk: Int { minutes(.study) + minutes(.distract) + minutes(.unclear) }
+    func minutes(_ category: Category) -> Int { (counts[category] ?? 0) / 60_000 }
+    var desk: Int { counts.filter { $0.key != .away }.values.reduce(0, +) / 60_000 }
     var studyPercent: Int {
         if desk == 0 { return 0 }
         return Int((Double(minutes(.study)) / Double(desk) * 100).rounded())
@@ -167,17 +205,30 @@ struct Summary: Equatable {
         return "\(minutes / 60)시간 \(minutes % 60)분"
     }
 
+    /// The first bin begins at 05:00 Seoul time, the last ends at 04:59.
+    static func hourly(_ records: [MinuteRecord]) -> [Summary] {
+        let grouped = Dictionary(grouping: records) { $0.position / 60 }
+        return (0..<24).map { Summary(grouped[$0] ?? []) }
+    }
+
     static func activities(_ records: [MinuteRecord]) -> [Activity] {
         var groups: [String: Activity] = [:]
-        for record in records where record.category != .away {
+        for record in MinuteRecord.validated(records) where record.category != .away {
             var item = Activity(app: record.app, title: record.title, category: record.category, minutes: 0)
-            item.minutes = (groups[item.id]?.minutes ?? 0) + 1
+            item = groups[item.id] ?? item
+            item.add(record.elapsed)
             groups[item.id] = item
         }
         return groups.values.sorted {
-            if $0.minutes != $1.minutes { return $0.minutes > $1.minutes }
+            if $0.totalMS != $1.totalMS { return $0.totalMS > $1.totalMS }
             return $0.id < $1.id
         }
+    }
+
+    /// Keep the one-cell-per-minute grid, using the longest activity for its tint.
+    static func representativeMinutes(_ records: [MinuteRecord]) -> [Int:MinuteRecord] {
+        Dictionary(MinuteRecord.validated(records).map { ($0.position, $0) },
+                   uniquingKeysWith: { $0.elapsed >= $1.elapsed ? $0 : $1 })
     }
 
     /// 어떤 분과 이어져 있는, 같은 분류의 구간.
@@ -216,7 +267,13 @@ enum Schedule {
 enum StudyDay {
     static let startHour = 5
 
-    static func key(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
+    static var seoul: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        return calendar
+    }
+
+    static func key(_ date: Date, calendar: Calendar = seoul) -> String {
         let hour = calendar.component(.hour, from: date)
         if hour >= startHour { return calendarKey(date, calendar: calendar) }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: date)!
@@ -266,11 +323,13 @@ struct Store {
     }
 
     /// 1분에 기록은 하나만. 이미 있으면 추가하지 않는다.
-    func append(_ record: MinuteRecord, day: String) throws {
+    @discardableResult
+    func append(_ record: MinuteRecord, day: String) throws -> Bool {
         var records = try load(day: day)
-        if records.contains(where: { $0.time == record.time }) { return }
+        if records.contains(where: { $0.time == record.time }) { return false }
         records.append(record)
         try save(records, day: day)
+        return true
     }
 
     func loadRules() throws -> Rules {
@@ -281,9 +340,18 @@ struct Store {
         return try JSONDecoder().decode(Rules.self, from: Data(contentsOf: rulesURL))
     }
 
+    var sitesURL: URL { folder.appendingPathComponent("sites.json") }
+
+    func loadSites() throws -> SiteRules {
+        guard FileManager.default.fileExists(atPath: sitesURL.path) else { return .standard }
+        return try JSONDecoder().decode(SiteRules.self, from: Data(contentsOf: sitesURL))
+    }
+
+    func saveSites(_ sites: SiteRules) throws { try write(sites, to: sitesURL) }
+
     func saveRules(_ rules: Rules) throws { try write(rules, to: rulesURL) }
 
-    private func write<T: Encodable>(_ value: T, to url: URL) throws {
+    func write<T: Encodable>(_ value: T, to url: URL) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: folder, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])

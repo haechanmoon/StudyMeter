@@ -1,139 +1,435 @@
 import AppKit
 import SwiftUI
 
-extension Category {
-    /// 색각 이상에서도 구분되는지 확인된 색. 자리 비움은 회색.
-    var color: Color {
-        switch self {
-        case .study: return Self.dynamic(light: 0x257DE0, dark: 0x338CED)
-        case .distract: return Self.dynamic(light: 0xF47230, dark: 0xE76624)
-        case .unclear: return Self.dynamic(light: 0x00B894, dark: 0x00A888)
-        case .away: return Self.dynamic(light: 0xB4B4B4, dark: 0x6A6A6A)
-        }
-    }
-
-    static func dynamic(light: Int, dark: Int) -> Color {
+extension Color {
+    static func meter(_ light: Int, _ dark: Int) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let hex = isDark ? dark : light
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255,
                            blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
     }
+    static let paper = meter(0xffffff, 0x1c1d21)
+    static let side = meter(0xf7f7f8, 0x161618)
+    static let sideText = meter(0x252529, 0xeeeeef)
+    static let sideMuted = meter(0x64656c, 0xa7a7af)
+    static let sideIcon = meter(0x414247, 0xcdced4)
+    static let sideSelected = meter(0xe8e8eb, 0x2c2c30)
+    static let sideAccent = meter(0x4b48cd, 0xb4b4ff)
+    static let ink = meter(0x1c1d21, 0xf5f6f8)
+    static let rule = meter(0xe8e8eb, 0x36363c)
+    static let secondaryInk = meter(0x48494f, 0xc9cad2)
+    static let muted = meter(0x606b7e, 0xa8afbd)
+    static let subtleInk = meter(0x63646c, 0xadaeb6)
+    static let blueInk = meter(0x4b48cd, 0xb4b4ff)
+    static let studyAccent = meter(0x504ee3, 0xa2a4ff)
+    static let live = meter(0x08734f, 0x68d9b0)
 }
 
+extension Category {
+    var dailyColor: Color {
+        switch self {
+        case .study: return Color.meter(0x7175d0, 0x8c90e7)
+        case .distract: return Color.meter(0xb5693a, 0xdea077)
+        case .unclear: return Color.meter(0x8967b6, 0xb8a1db)
+        case .away: return Color.meter(0x858f9b, 0x68727f)
+        }
+    }
+    var icon: String {
+        switch self {
+        case .study: return "book.closed"
+        case .distract: return "minus.circle"
+        case .unclear: return "questionmark.circle"
+        case .away: return "chair"
+        }
+    }
+}
+
+enum Panel: Identifiable {
+    case sites(String), options, friends
+    var id: Int {
+        switch self { case .sites: return 0; case .options: return 1; case .friends: return 2 }
+    }
+}
+
+enum StudyPage { case daily, history, weekly }
+
 struct ContentView: View {
+    @State private var page: StudyPage
+    @State private var fromPage: StudyPage?
+    @State private var reportWeek: String?
+    @State private var historyOffset = 0
+    init(model: AppModel, initial: StudyPage = .daily, week: String? = nil, showDetails: Bool = false) {
+        self.model = model
+        _page = State(initialValue: initial)
+        _reportWeek = State(initialValue: week)
+        _expanded = State(initialValue: showDetails)
+    }
     @ObservedObject var model: AppModel
+    @State private var panel: Panel?
+    @State private var sidebarVisible = true
+    @StateObject private var tierPanel = TierPresentation()
+    @State private var expanded: Bool
+    @State private var showMinutes = false
+    @State private var filter: Category? = .study
+
+    private var date: Date {
+        let numbers = model.day.split(separator: "-").compactMap { Int($0) }
+        guard numbers.count == 3 else { return Date() }
+        return StudyDay.seoul.date(from: DateComponents(year: numbers[0], month: numbers[1], day: numbers[2], hour: 12)) ?? Date()
+    }
+    private var dateLabel: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.timeZone = StudyDay.seoul.timeZone
+        formatter.dateFormat = model.day.prefix(4) == model.today.prefix(4) ? "M월 d일 EEEE" : "yyyy년 M월 d일 EEEE"
+        return formatter.string(from: date)
+    }
+    private var viewingToday: Bool { model.day == model.today }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                if let problem = model.problem { notice(problem) }
-                permissions
-                settings
-                numbers
-                timeline
-                activities
-            }
-            .padding(24)
-        }
-        .frame(minWidth: 720, minHeight: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.followToday()
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button { model.moveDay(-1) } label: { Image(systemName: "chevron.left") }
-                .accessibilityLabel("이전 날")
-            Text(model.day == model.today ? "오늘" : model.day).font(.title2.bold()).monospacedDigit()
-            if model.day == model.today {
-                Text(model.day).foregroundStyle(.secondary).monospacedDigit()
-            }
-            Button { model.moveDay(1) } label: { Image(systemName: "chevron.right") }
-                .disabled(model.day >= model.today)
-                .accessibilityLabel("다음 날")
-            Spacer()
-            Text(model.status).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-            Button("규칙 편집") { model.openRules() }
-            Button(model.running ? "정지" : "시작") { model.running ? model.stop() : model.start() }
-                .buttonStyle(.borderedProminent)
-                .tint(Category.study.color)
-        }
-    }
-
-    @ViewBuilder private var permissions: some View {
-        if model.running && !model.cameraAllowed {
-            HStack {
-                notice("카메라 권한이 없어 키보드/마우스로만 자리에 있는지 판단해요.")
-                Button("설정 열기") { model.openPrivacySettings("Privacy_Camera") }
-            }
-        }
-        if model.running && !model.screenAllowed {
-            HStack {
-                notice("화면 기록 권한이 없어 창 제목을 볼 수 없어요. 허용한 뒤 앱을 다시 켜 주세요.")
-                Button("설정 열기") { model.openPrivacySettings("Privacy_ScreenCapture") }
-            }
-        }
-    }
-
-    private var settings: some View {
-        HStack(spacing: 10) {
-            Picker("카메라", selection: Binding(get: { model.currentCamera?.id ?? "" }, set: { model.selectCamera($0) })) {
-                if model.cameras.isEmpty { Text("없음").tag("") }
-                ForEach(model.cameras) { Text($0.name).tag($0.id) }
-            }
-            .fixedSize()
-            Text(model.cameraResult).foregroundStyle(.secondary).monospacedDigit()
-            Spacer()
-            Toggle("로그인하면 자동 실행", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
-        }
-        .font(.callout)
-    }
-
-    private func notice(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle").font(.callout)
-    }
-
-    private var numbers: some View {
-        let summary = Summary(model.records)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("진짜 공부한 시간").foregroundStyle(.secondary)
-            Text(Summary.durationText(summary.minutes(.study))).font(.system(size: 46, weight: .bold))
-            Text(summary.desk == 0 ? "아직 기록이 없어요. 시작을 누르면 1분마다 기록돼요."
-                 : "책상에 있던 \(Summary.durationText(summary.desk)) 중 \(summary.studyPercent)%")
-                .foregroundStyle(.secondary)
-            HStack(spacing: 18) {
-                ForEach(Category.allCases, id: \.self) { category in
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 2).fill(category.color).frame(width: 11, height: 11)
-                        Text("\(category.label) \(Summary.durationText(summary.minutes(category)))").monospacedDigit()
+        GeometryReader { window in
+            let layout = DailyLayout(window.size, showingSidebar: sidebarVisible)
+            HStack(spacing: 0) {
+                if sidebarVisible {
+                    sidebar(layout)
+                        .frame(width: layout.rail)
+                        .background(Color.side)
+                        .zIndex(1)
+                }
+                VStack(spacing: 0) {
+                    if !sidebarVisible {
+                        HStack {
+                            toggleSidebar
+                            Spacer()
+                            profileButton(collapsed: true).frame(width: 158)
+                            settingsButton
+                        }
+                        .padding(.leading, 88).padding(.trailing, 22)
+                        .frame(height: 40)
+                        .background(WindowDragArea())
+                    }
+                    switch page {
+                    case .history:
+                        StudyHistoryPage(model: model, offset: $historyOffset, openDay: openDay)
+                    case .weekly:
+                        WeeklyReportPage(model: model, selectedWeek: $reportWeek, openDay: openDay)
+                    case .daily:
+                        header(layout)
+                        Rectangle().fill(Color.rule).frame(height: 1)
+                        dailyContent(layout)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundStyle(Color.ink)
+                .background(Color.paper)
             }
-            .font(.callout)
-            .padding(.top, 4)
+        }
+        .overlay {
+            TierProfileLayer(model: model, friends: model.friends, panel: tierPanel, collapsed: !sidebarVisible) {
+                historyOffset = 0
+                page = .history
+            }
+        }
+        .overlay {
+            if let event = model.celebration, panel == nil {
+                TierCelebration(event: event) { model.celebration = nil }
+                    .id(event.id)
+            }
+        }
+        .onChange(of: sidebarVisible) { tierPanel.show(.closed) }
+        .onChange(of: panel?.id) { tierPanel.show(.closed) }
+        .onChange(of: model.celebration) { tierPanel.show(.closed) }
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 820, minHeight: 540)
+        .sheet(item: $panel) { destination in
+            switch destination {
+            case .sites(let suggested): SiteEditor(model: model, suggested: suggested)
+            case .options: MeterSettings(model: model)
+            case .friends: FriendSettings(friends: model.friends)
+            }
+        }
+        .onChange(of: model.day) { filter = .study; showMinutes = false; expanded = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.followToday()
+            model.refreshPermissions()
+            model.friends.refresh()
         }
     }
 
-    @ViewBuilder private var timeline: some View {
-        let byMinute = Dictionary(model.records.map { ($0.position, $0) }, uniquingKeysWith: { first, _ in first })
-        let hours = byMinute.keys.map { $0 / 60 }
-        if let first = hours.min(), let last = hours.max() {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("시간표").font(.headline)
-                Text("한 칸이 1분이고, 하루는 새벽 5시에 시작해요. 잘못 잰 구간은 오른쪽 클릭으로 고칠 수 있어요.")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(first...last, id: \.self) { row in
-                    HStack(spacing: 2) {
-                        Text("\((row + StudyDay.startHour) % 24)시").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .leading)
-                        ForEach(0..<60, id: \.self) { minute in
-                            cell(byMinute[row * 60 + minute])
+    private func dailyContent(_ layout: DailyLayout) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                if let message = model.health.issue?.notice ?? model.problem {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle")
+                            .foregroundStyle(Color.secondaryInk).accessibilityHidden(true)
+                        Text(message).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if let issue = model.health.issue {
+                            healthAction(for: issue)
+                                .buttonStyle(.plain).foregroundStyle(Color.blueInk)
+                                .fontWeight(.medium).fixedSize()
                         }
+                    }
+                    .font(.system(size: layout.compact ? 12.5 : 13))
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(Color.side, in: RoundedRectangle(cornerRadius: 9))
+                    .padding(.horizontal, layout.inset).padding(.top, 12)
+                }
+                HStack(spacing: 0) {
+                    ZStack {
+                        StudyDial(minutes: Summary(model.records).minutes(.study),
+                                  day: model.day, viewingToday: viewingToday,
+                                  compact: layout.compact, radius: layout.radius) {
+                            status(compact: layout.compact)
+                        }
+                        .position(x: layout.dialWidth / 2, y: layout.dialY)
+                        if viewingToday {
+                            measureButton(compact: layout.compact)
+                                .position(x: layout.dialWidth / 2, y: layout.controlY)
+                        }
+                    }
+                    .frame(width: layout.dialWidth)
+                    Group {
+                        if model.records.isEmpty {
+                            empty
+                        } else {
+                            ActivityList(model: model, filter: $filter, compact: layout.compact) { panel = .sites($0) }
+                                .padding(.bottom, 30)
+                        }
+                    }
+                    .padding(.leading, layout.compact ? 20 : 29)
+                    .padding(.trailing, layout.inset)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(height: layout.summaryHeight)
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.rule).frame(height: 1)
+                    StudyChart(records: model.records, day: model.day, compact: layout.compact,
+                               plotHeight: max(44, layout.plotHeight - (expanded ? (layout.compact ? 25 : 12) : 0)),
+                               expanded: $expanded, showMinutes: $showMinutes)
+                        .padding(.top, layout.compact ? 22 : 30)
+                    if expanded && showMinutes && !model.records.isEmpty {
+                        minuteGrid.padding(.top, 18)
+                    }
+                }.padding(.horizontal, layout.inset)
+            }
+            .frame(maxWidth: layout.bodyWidth)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, layout.compact ? 15 : 26)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .id(model.day)
+    }
+
+    @ViewBuilder private func healthAction(for issue: MeasurementHealth.Check) -> some View {
+        switch issue {
+        case .screen:
+            Button("화면 기록 설정") { model.openPrivacySettings("Privacy_ScreenCapture") }
+        case .chrome:
+            Button("자동화 설정") { model.openPrivacySettings("Privacy_Automation") }
+        case .camera:
+            Button("카메라 설정") {
+                if model.cameraAllowed { panel = .options }
+                else { model.openPrivacySettings("Privacy_Camera") }
+            }
+        case .storage, .titles:
+            EmptyView()
+        }
+    }
+
+    private func toToday() {
+        filter = .study
+        fromPage = nil
+        page = .daily
+        model.showDay(model.today)
+    }
+
+    private func openDay(_ key: String) {
+        guard key <= model.today else { return }
+        fromPage = page
+        model.showDay(key)
+        page = .daily
+    }
+
+    private func profileButton(collapsed: Bool) -> some View {
+        TierProfileButton(model: model, friends: model.friends, panel: tierPanel, collapsed: collapsed)
+    }
+
+    private var settingsButton: some View {
+        Button { panel = .options } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 15.5))
+                .foregroundStyle(Color.sideMuted)
+                .frame(width: 30, height: 32)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("설정").help("설정")
+        .keyboardShortcut(",", modifiers: .command)
+        .buttonStyle(.plain)
+    }
+
+    private var toggleSidebar: some View {
+        let title = sidebarVisible ? "사이드바 가리기" : "사이드바 보기"
+        return Button {
+            sidebarVisible.toggle()
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 32, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.sideMuted)
+        .keyboardShortcut("s", modifiers: [.command, .control])
+        .accessibilityLabel(title).help(title)
+    }
+
+    private func sidebar(_ layout: DailyLayout) -> some View {
+        let compact = layout.compact
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                toggleSidebar
+            }
+            .padding(.trailing, compact ? 7 : 11)
+            .frame(height: compact ? 44 : 52)
+            .padding(.bottom, compact ? 6 : 8)
+            .background(WindowDragArea())
+
+            VStack(spacing: compact ? 2 : 3) {
+                sideButton("오늘", "timer", compact, active: page == .daily && viewingToday) { toToday() }
+                sideButton("지난 기록", "calendar", compact, active: page == .history || (page == .daily && !viewingToday)) {
+                    historyOffset = 0
+                    page = .history
+                }
+                sideButton("통계", "chart.bar", compact, active: page == .weekly) {
+                    reportWeek = nil
+                    page = .weekly
+                }
+            }
+            FriendBoard(model:model, friends:model.friends, compact:compact) { panel = .friends }
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .padding(.top, compact ? 10 : 15)
+            HStack(spacing: 1) {
+                profileButton(collapsed: false)
+                settingsButton
+            }
+            .padding(.horizontal, layout.rail < 205 ? 7 : 14)
+            .frame(height: compact ? 68 : 78)
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color.meter(0xe2e2e6, 0x333339)).frame(height: 1)
+                    .padding(.horizontal, compact ? 14 : 20)
+            }
+        }
+    }
+
+    private func sideButton(_ text: String, _ icon: String, _ compact: Bool, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            SidebarLabel(title: text, icon: icon, compact: compact, active: active)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func header(_ layout: DailyLayout) -> some View {
+        HStack(spacing: 0) {
+            if let fromPage {
+                Button {
+                    page = fromPage
+                    self.fromPage = nil
+                } label: {
+                    Label(fromPage == .history ? "지난 기록" : "통계", systemImage: "chevron.backward")
+                }.foregroundStyle(Color.blueInk)
+            } else {
+                Text(viewingToday ? "오늘" : "지난 기록")
+                    .font(.system(size: layout.compact ? 18 : 20, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader).allowsHitTesting(false)
+            }
+            Spacer()
+            if !viewingToday {
+                Button("오늘로") { toToday() }.foregroundStyle(Color.blueInk)
+            }
+        }
+        .padding(.horizontal, layout.inset)
+        .frame(height: layout.compact ? 50 : 64)
+        .background(WindowDragArea())
+        .overlay {
+            HStack(spacing: 9) {
+                Button { model.moveDay(-1) } label: { Image(systemName: "chevron.left").frame(width: 26, height: 30).contentShape(Rectangle()) }
+                    .accessibilityLabel("이전 날").keyboardShortcut("[", modifiers: .command)
+                Text(dateLabel).font(.system(size: layout.compact ? 13.5 : 14.5, weight: .medium))
+                    .monospacedDigit().foregroundStyle(Color.ink).allowsHitTesting(false).background(WindowDragArea())
+                Button { model.moveDay(1) } label: { Image(systemName: "chevron.right").frame(width: 26, height: 30).contentShape(Rectangle()) }
+                    .disabled(viewingToday).accessibilityLabel("다음 날").keyboardShortcut("]", modifiers: .command)
+            }
+            .font(.system(size: layout.compact ? 11 : 12, weight: .medium)).foregroundStyle(Color.secondaryInk)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func measureButton(compact: Bool) -> some View {
+        Button { model.running ? model.stop() : model.start() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: model.running ? "pause.fill" : "play.fill")
+                    .font(.system(size: compact ? 10 : 11, weight: .medium))
+                Text(model.running ? "측정 정지" : "측정 시작")
+                    .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold))
+            }
+            .frame(width: compact ? 94 : 108, height: compact ? 32 : 37)
+            .foregroundStyle(model.running ? Color.ink : Color.white)
+            .background(model.running ? Color.meter(0xf2f2f3, 0x303136) : Color.meter(0x504ee3, 0x5755d7), in: Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(.plain).fixedSize().keyboardShortcut("s", modifiers: [.command, .shift])
+    }
+
+    private func status(compact: Bool) -> some View {
+        let category = model.running ? model.lastCategory : nil
+        let tone: Color = category == .study ? .live : (category == .unclear ? .blueInk : .subtleInk)
+        let detail = model.status.replacingOccurrences(of: #"^\d{2}:\d{2}\s+"#, with: "", options: .regularExpression)
+        let name = category.map { detail.hasPrefix($0.label) ? String(detail.dropFirst($0.label.count)).trimmingCharacters(in: .whitespaces) : "" } ?? ""
+        return HStack(spacing: 6) {
+            Circle().fill(tone).frame(width: 7, height: 7).accessibilityHidden(true)
+            if let category {
+                HStack(spacing: 4) {
+                    if !name.isEmpty { Text(name).lineLimit(1).truncationMode(.tail) }
+                    Text(category == .study ? "공부 중" : category == .unclear ? "미분류" : category.label).fixedSize()
+                }
+            } else {
+                Text(model.running ? model.status : "측정 꺼짐").lineLimit(1)
+            }
+        }
+        .font(.system(size: compact ? 12.5 : 14, weight: .medium)).foregroundStyle(tone)
+        .accessibilityElement(children: .combine)
+        .help(model.status)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 12) {
+            Image(systemName: viewingToday ? "timer" : "calendar").font(.system(size: 33, weight: .light)).foregroundStyle(Color.subtleInk)
+            Text(!viewingToday ? "이날은 기록이 없어요" : model.running ? "첫 기록을 기다리고 있어요" : "공부할 준비가 됐나요?")
+                .font(.system(size: 16, weight: .semibold))
+            if viewingToday {
+                Text(model.running ? "공부할 앱이나 사이트를 열면 자동으로 기록해요." : "측정을 시작하면 공부한 활동이 여기에 표시돼요.")
+                    .foregroundStyle(Color.subtleInk)
+                Button("공부 사이트 확인") { panel = .sites("") }.buttonStyle(.link).padding(.top, 2)
+            } else {
+                Button("오늘로 돌아가기") { model.showDay(model.today) }.buttonStyle(.link)
+            }
+        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 30)
+    }
+
+    private var minuteGrid: some View {
+        let byMinute = Summary.representativeMinutes(model.records)
+        let hours = Set(byMinute.keys.map { $0 / 60 }).sorted()
+        return VStack(alignment: .leading, spacing: 5) {
+            Text("한 칸은 1분이에요. 칸을 눌러 1분 또는 이어진 구간을 수정하세요.")
+                .font(.callout).foregroundStyle(Color.subtleInk).padding(.bottom, 7)
+            ForEach(hours, id: \.self) { row in
+                HStack(spacing: 1) {
+                    Text("\((row + StudyDay.startHour) % 24)시").font(.caption).monospacedDigit()
+                        .foregroundStyle(Color.subtleInk).frame(width: 34, alignment: .leading)
+                    ForEach(0..<60, id: \.self) { minute in
+                        cell(byMinute[row * 60 + minute])
                     }
                 }
             }
@@ -142,114 +438,78 @@ struct ContentView: View {
 
     @ViewBuilder private func cell(_ record: MinuteRecord?) -> some View {
         if let record {
-            RoundedRectangle(cornerRadius: 2).fill(record.category.color).frame(height: 18)
-                .help("\(record.time) \(record.category.label)\n\(record.app) \(record.title)\n\(record.reason)")
-                .contextMenu {
-                    if let range = Summary.run(around: record.position, in: model.records) {
-                        Text("\(MinuteRecord.timeText(position: range.lowerBound)) ~ \(MinuteRecord.timeText(position: range.upperBound))")
-                        ForEach(Category.allCases, id: \.self) { category in
-                            Button("\(category.label)(으)로 바꾸기") { model.correctRun(range, to: category) }
-                        }
-                    }
-                }
-        } else {
-            RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.05)).frame(height: 18)
-        }
-    }
-
-    @ViewBuilder private var activities: some View {
-        let items = Summary.activities(model.records)
-        if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("뭘 했나").font(.headline)
-                Text("분류를 바꾸면 같은 창은 다음부터도 그렇게 기록돼요.").font(.caption).foregroundStyle(.secondary)
-                ForEach(items.prefix(40)) { item in
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2).fill(item.category.color).frame(width: 11, height: 11)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title.isEmpty ? item.app : item.title).lineLimit(1)
-                            if !item.title.isEmpty {
-                                Text(item.app).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Text(Summary.durationText(item.minutes)).monospacedDigit()
-                        Menu(item.category.label) {
-                            ForEach([Category.study, .distract, .unclear], id: \.self) { category in
-                                Button(category.label) { model.correct(item, to: category) }
-                            }
-                        }
-                        .frame(width: 92)
-                    }
-                    Divider()
-                }
-            }
-        }
+            MinuteButton(model: model, record: record)
+        } else { RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.06)).frame(height: 17) }
     }
 }
 
-struct MenuContent: View {
-    @ObservedObject var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Text(model.status)
-        Button(model.running ? "정지" : "시작") { model.running ? model.stop() : model.start() }
-        Button("결과 보기") {
-            openWindow(id: "main")
-            NSApp.activate()
+private extension MeasurementHealth.Check {
+    var notice: String {
+        switch self {
+        case .screen: return "화면 기록 권한이 없어 ChatGPT 대화 제목이나 화면 글자를 읽지 못할 수 있어요."
+        case .chrome: return "Chrome 탭의 주소를 읽지 못해 미분류로 기록하고 있어요."
+        case .camera: return "카메라로 자리를 확인할 수 없어 키보드와 마우스 입력으로 판단해요."
+        case .storage: return "공부 기록을 저장하지 못했어요. Mac의 여유 공간과 폴더 권한을 확인해 주세요."
+        case .titles: return "ChatGPT 대화 제목을 저장하지 못했어요. 공부 시간은 기록됐어요."
         }
-        Divider()
-        Button("종료") { NSApp.terminate(nil) }
     }
 }
 
 struct StudyMeterApp: App {
     @StateObject private var model: AppModel
+    @ObservedObject private var friends: Friends
+    @State private var checkingNotification = false
+    #if canImport(Sparkle) && !PREVIEW
+    private let updates = StudyUpdates()
+    #endif
 
     init() {
         let model = AppModel()
         model.launch()
         _model = StateObject(wrappedValue: model)
+        _friends = ObservedObject(wrappedValue: model.friends)
     }
 
     var body: some Scene {
-        Window("공부시간 측정", id: "main") { ContentView(model: model) }
-            .defaultSize(width: 860, height: 760)
-        MenuBarExtra {
-            MenuContent(model: model)
-        } label: {
-            Image(systemName: model.running ? "book.fill" : "book")
-            Text(Summary.durationText(model.todayStudy))
-        }
+        Window("StudyMeter", id: "main") { ContentView(model: model) }
+            .windowStyle(.hiddenTitleBar)
+            .defaultSize(width: 1060, height: 746)
+            .commands {
+                #if canImport(Sparkle) && !PREVIEW
+                UpdateCommands(updates: updates)
+                #endif
+                CommandGroup(after: .help) {
+                    Button(checkingNotification ? "알림 확인 중…" : "공부 시작 알림 테스트") {
+                        guard !checkingNotification else { return }
+                        checkingNotification = true
+                        Task { @MainActor in
+                            let result = await friends.alerts.testDelivery()
+                            checkingNotification = false
+                            let alert = NSAlert()
+                            alert.messageText = "공부 시작 알림 테스트"
+                            alert.informativeText = result
+                            alert.addButton(withTitle: "확인")
+                            if let window = NSApp.mainWindow, window.attachedSheet == nil {
+                                _ = await alert.beginSheetModal(for: window)
+                            } else {
+                                alert.runModal()
+                            }
+                        }
+                    }
+                    .disabled(checkingNotification)
+                    .keyboardShortcut("n", modifiers: [.command, .option, .shift])
+                }
+            }
+        StudyMenu(model: model, minutes: model.todayStudy, running: model.running,
+                  count: friends.studyingCount)
     }
 }
 
+#if !PREVIEW
 @main
 enum Main {
     @MainActor static func main() {
-        let arguments = CommandLine.arguments
-        if let index = arguments.firstIndex(of: "--snapshot"), arguments.count > index + 1 {
-            snapshot(to: arguments[index + 1], dark: arguments.contains("--dark"))
-        } else {
-            StudyMeterApp.main()
-        }
-    }
-
-    /// 화면 모양 확인용. 카메라와 화면 권한 없이 창 내용을 그림으로 저장한다.
-    @MainActor static func snapshot(to path: String, dark: Bool) {
-        _ = NSApplication.shared
-        let view = NSHostingView(rootView: ContentView(model: AppModel()))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 760),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
-        window.effectiveAppearance.performAsCurrentDrawingAppearance {
-            view.cacheDisplay(in: view.bounds, to: picture)
-        }
-        try? picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        StudyMeterApp.main()
     }
 }
+#endif
