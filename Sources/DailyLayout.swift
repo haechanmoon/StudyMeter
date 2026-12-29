@@ -15,14 +15,14 @@ struct DailyLayout {
     // Anchor the heading to the dial, independent of the number of visible rows.
     var activityTop: CGFloat { min(compact ? 28 : 48, dialY - radius + (compact ? 0 : 8)) }
 
-    init(_ size: CGSize, showingSidebar: Bool, showingScreenNotice: Bool = false) {
+    init(_ size: CGSize, showingSidebar: Bool, showingScreenNotice: Bool = false, additionalNotice: Bool = false) {
         let width = max(size.width, 820)
         let height = max(size.height, 540) - (showingSidebar ? 0 : 40)
         rail = showingSidebar ? min(223, 188 + (width - 820) * 0.15).rounded() : 0
         bodyWidth = min(1080, width - rail)
         compact = bodyWidth < 733 || height < 676
         inset = compact ? 26 : 34
-        let available = height - (compact ? 56 : 65) - (showingScreenNotice ? 46 : 0)
+        let available = height - (compact ? 56 : 65) - (showingScreenNotice ? 46 : 0) - (additionalNotice ? 46 : 0)
         summaryHeight = min(494, max(compact ? 274 : 364, (available * 0.60).rounded()))
         plotHeight = min(190, max(54, available - summaryHeight - (compact ? 113 : 146)))
     }

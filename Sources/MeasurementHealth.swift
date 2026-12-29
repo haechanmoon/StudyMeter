@@ -34,5 +34,15 @@ struct MeasurementHealth: Equatable {
         active.insert(check)
     }
 
+    var cameraWarning: Bool { active.contains(.camera) }
+
+    mutating func recordCamera(_ result: CameraCheck, at now: Date) {
+        guard result.outcome != .cancelled else { return }
+        // Both attempts failed. Show the warning now instead of waiting
+        // through another minute of inactivity. A recovered retry is healthy.
+        if result.retried && !result.successful { observe(.camera, failed: true, at: now) }
+        observe(.camera, failed: !result.successful, at: now)
+    }
+
     mutating func reset() { self = Self() }
 }

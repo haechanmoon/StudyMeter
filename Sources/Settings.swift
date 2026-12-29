@@ -240,27 +240,64 @@ struct MeterSettings: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 9) {
                         Toggle("자리 확인에 카메라 사용", isOn: Binding(get: { model.useCamera }, set: model.setCamera))
-                        Text("끄면 키보드나 마우스 입력이 3분간 없을 때 자리 비움으로 기록해요.")
-                            .settingsNote()
                         if model.useCamera {
+                            Text("입력이 1분간 없으면 잠깐 확인해요. 영상은 저장하지 않아요.")
+                                .settingsNote()
                             if model.cameraAllowed {
-                                Picker("카메라", selection: Binding(get: { model.currentCamera?.id ?? "" }, set: model.selectCamera)) {
-                                    if model.cameras.isEmpty { Text("없음").tag("") }
-                                    ForEach(model.cameras) { Text($0.name).tag($0.id) }
+                                HStack(spacing: 12) {
+                                    Picker("카메라", selection: Binding(get: { model.currentCamera?.id ?? "" }, set: model.selectCamera)) {
+                                        if model.cameras.isEmpty { Text("없음").tag("") }
+                                        ForEach(model.cameras) { Text($0.name).tag($0.id) }
+                                    }
+                                    .disabled(model.cameras.isEmpty)
+                                    if model.testingCamera {
+                                        Button("취소", action: model.cancelCameraTest)
+                                            .accessibilityLabel("카메라 테스트 취소")
+                                    } else {
+                                        Button("연결 테스트", action: model.testCamera)
+                                            .accessibilityLabel("카메라 연결 테스트")
+                                    }
                                 }
-                                if !model.cameraResult.isEmpty { Text(model.cameraResult).settingsNote() }
+                                cameraStatus
                             } else {
                                 Button("카메라 설정 열기") { model.openPrivacySettings("Privacy_Camera") }
                             }
+                        } else {
+                            Text("입력이 3분간 없으면 자리 비움으로 기록해요.").settingsNote()
                         }
                     }
                 }
                 .toggleStyle(.switch).padding(.horizontal, 24).padding(.vertical, 20)
             }
-        }.frame(width: 500, height: 500)
-        .onAppear { model.checkScreenAccess() }
+        }.frame(width: 500, height: model.useCamera ? 565 : 500)
+        .onAppear {
+            model.checkScreenAccess()
+            model.refreshPermissions()
+        }
+        .onDisappear { model.cancelCameraTest() }
         .sheet(isPresented: $editSites) { SiteEditor(model: model) }
         .sheet(isPresented: $showScreenHelp) { ScreenAccessGuide(model: model) }
+    }
+
+    @ViewBuilder private var cameraStatus: some View {
+        if model.testingCamera || model.reconnectingCamera {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(model.reconnectingCamera ? "다시 연결하고 있어요…" : "영상을 확인하고 있어요…")
+                    .settingsNote()
+            }
+        } else if let result = model.cameraResult, let time = model.cameraCheckedAt {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: result.successful ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                    .foregroundStyle(result.successful ? Color.live : Color.secondaryInk)
+                    .accessibilityHidden(true)
+                Text(result.message).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text(time, style: .time).foregroundStyle(Color.muted).monospacedDigit().fixedSize()
+            }
+            .font(.callout).foregroundStyle(Color.secondaryInk)
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

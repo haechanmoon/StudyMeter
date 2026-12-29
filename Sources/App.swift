@@ -93,7 +93,8 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { window in
             let layout = DailyLayout(window.size, showingSidebar: sidebarVisible,
-                                     showingScreenNotice: model.health.issue == .screen)
+                                     showingScreenNotice: model.health.issue != nil,
+                                     additionalNotice: model.health.cameraWarning && model.health.issue != .camera)
             HStack(spacing: 0) {
                 if sidebarVisible {
                     sidebar(layout)
@@ -174,23 +175,13 @@ struct ContentView: View {
     private func dailyContent(_ layout: DailyLayout) -> some View {
         ScrollView {
             VStack(spacing: 0) {
-                if let message = model.health.issue?.notice ?? model.problem {
-                    HStack(spacing: 10) {
-                        Image(systemName: model.health.issue == .screen ? "text.viewfinder" : "exclamationmark.circle")
-                            .foregroundStyle(model.health.issue == .screen ? Color.blueInk : .secondaryInk)
-                            .accessibilityHidden(true)
-                        Text(message).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if let issue = model.health.issue {
-                            healthAction(for: issue)
-                                .buttonStyle(.plain).foregroundStyle(Color.blueInk)
-                                .fontWeight(.medium).fixedSize()
-                        }
+                if let issue = model.health.issue {
+                    notice(issue.notice, issue: issue, layout: layout)
+                    if issue != .camera && model.health.cameraWarning {
+                        notice(MeasurementHealth.Check.camera.notice, issue: .camera, layout: layout)
                     }
-                    .font(.system(size: layout.compact ? 12.5 : 13))
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Color.side, in: RoundedRectangle(cornerRadius: 9))
-                    .padding(.horizontal, layout.inset).padding(.top, 12)
+                } else if let message = model.problem {
+                    notice(message, issue: nil, layout: layout)
                 }
                 HStack(spacing: 0) {
                     ZStack {
@@ -236,6 +227,25 @@ struct ContentView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .id(model.day)
+    }
+
+    private func notice(_ message: String, issue: MeasurementHealth.Check?, layout: DailyLayout) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: issue == .screen ? "text.viewfinder" : issue == .camera ? "video.slash" : "exclamationmark.circle")
+                .foregroundStyle(issue == .screen ? Color.blueInk : .secondaryInk)
+                .accessibilityHidden(true)
+            Text(message).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let issue {
+                healthAction(for: issue)
+                    .buttonStyle(.plain).foregroundStyle(Color.blueInk)
+                    .fontWeight(.medium).fixedSize()
+            }
+        }
+        .font(.system(size: layout.compact ? 12.5 : 13))
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Color.side, in: RoundedRectangle(cornerRadius: 9))
+        .padding(.horizontal, layout.inset).padding(.top, 12)
     }
 
     @ViewBuilder private func healthAction(for issue: MeasurementHealth.Check) -> some View {
@@ -509,7 +519,7 @@ private extension MeasurementHealth.Check {
         switch self {
         case .screen: return "더 정확한 공부 시간 자동 측정을 위해 화면 기록을 켜 주세요."
         case .chrome: return "Chrome 탭의 주소를 읽지 못해 미분류로 기록하고 있어요."
-        case .camera: return "카메라로 자리를 확인할 수 없어 키보드와 마우스 입력으로 판단해요."
+        case .camera: return "카메라 확인에 실패했어요. 입력이 3분간 없으면 자리 비움으로 기록해요."
         case .storage: return "공부 기록을 저장하지 못했어요. Mac의 여유 공간과 폴더 권한을 확인해 주세요."
         case .titles: return "ChatGPT 대화 제목을 저장하지 못했어요. 공부 시간은 기록됐어요."
         }

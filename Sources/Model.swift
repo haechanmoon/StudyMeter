@@ -51,7 +51,10 @@ final class AppModel: NSObject, ObservableObject {
     private var run = LiveStudyRun()
     @Published var cameraAllowed = false
     @Published var cameras: [CameraInfo] = []
-    @Published var cameraResult = "아직 확인 전"
+    @Published private(set) var cameraResult: CameraCheck?
+    @Published private(set) var cameraCheckedAt: Date?
+    @Published private(set) var testingCamera = false
+    @Published private(set) var reconnectingCamera = false
     @Published var opensAtLogin = false
 
     @Published private(set) var sites = SiteRules.standard
@@ -157,7 +160,7 @@ final class AppModel: NSObject, ObservableObject {
 
     func selectCamera(_ id: String) {
         UserDefaults.standard.set(id, forKey: "cameraID")
-        cameraResult = "다음 측정부터 사용"
+        resetCamera()
     }
 
     // MARK: 자동 실행
@@ -237,6 +240,9 @@ final class AppModel: NSObject, ObservableObject {
         guard observers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
         watch(.default, NSApplication.didBecomeActiveNotification) { $0.checkScreenAccess() }
+        for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            watch(.default, name) { $0.refreshPermissions() }
+        }
         watch(workspace, NSWorkspace.didActivateApplicationNotification) { $0.inspectFront() }
         watch(workspace, NSWorkspace.willSleepNotification) { $0.pauseForSystem("sleep") }
         watch(workspace, NSWorkspace.didWakeNotification) { $0.resumeFromSystem("sleep") }
@@ -316,6 +322,7 @@ final class AppModel: NSObject, ObservableObject {
     private func pauseForSystem(_ reason: String) {
         let wasActive = suspended.isEmpty
         suspended.insert(reason)
+        cancelCameraTest()
         guard running, wasActive else { return }
         endObservation(at:MeterInstant())
         status = "다음 측정 대기 중"
@@ -323,6 +330,7 @@ final class AppModel: NSObject, ObservableObject {
 
     private func resumeFromSystem(_ reason: String) {
         suspended.remove(reason)
+        if suspended.isEmpty { refreshPermissions() }
         if running && suspended.isEmpty {
             followToday()
             inspectFront()
@@ -405,40 +413,81 @@ final class AppModel: NSObject, ObservableObject {
         reload()
     }
 
-    private func cancelPresenceCheck() {
+    private func cancelCameraTask() {
         cameraTask?.cancel()
         cameraTask = nil
-        camera.cancelCheck()
+        testingCamera = false
+        reconnectingCamera = false
+    }
+
+    private func cancelPresenceCheck() {
+        cancelCameraTask()
         presence = .unknown
     }
 
+    private func resetCamera() {
+        cancelPresenceCheck()
+        lastCameraAt = .distantPast
+        cameraResult = nil
+        cameraCheckedAt = nil
+        health.observe(.camera, failed: false, at: Date())
+    }
+
+    func cancelCameraTest() {
+        if testingCamera { cancelCameraTask() }
+    }
+
+    func testCamera() {
+        guard useCamera, !testingCamera, suspended.isEmpty, !InputActivity.isLocked() else { return }
+        refreshPermissions()
+        cancelCameraTask()
+        beginCameraCheck(manual: true)
+    }
+
+    private func beginCameraCheck(manual: Bool) {
+        let id = currentCamera?.id
+        testingCamera = manual
+        cameraTask = Task { [weak self, camera] in
+            guard !Task.isCancelled else { return }
+            let result = await camera.check(cameraID: id) { [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.reconnectingCamera = true
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.cameraTask = nil
+            self.testingCamera = false
+            self.reconnectingCamera = false
+            guard result.outcome != .cancelled, self.useCamera, self.suspended.isEmpty,
+                  !InputActivity.isLocked(), self.currentCamera?.id == id else { return }
+            // A manual test can run with measurement stopped. Its result never
+            // changes the timer, the idle threshold, or the last automatic check.
+            if !manual && (!self.running || !Classifier.needsCamera(idleSeconds: InputActivity.idleSeconds())) {
+                self.presence = .unknown
+                return
+            }
+            let now = Date()
+            self.cameraResult = result
+            self.cameraCheckedAt = now
+            self.health.recordCamera(result, at: now)
+            if result.outcome == .permission { self.refreshPermissions() }
+            if !manual {
+                self.presence = result.outcome.presence
+                self.inspectFront()
+            }
+        }
+    }
+
     private func atDesk(idle: Double, now: Date) -> Bool {
-        if !Classifier.needsCamera(idleSeconds:idle) {
-            if cameraTask != nil { cancelPresenceCheck() }
+        if !Classifier.needsCamera(idleSeconds: idle) {
+            if cameraTask != nil && !testingCamera { cancelCameraTask() }
             presence = .unknown
-            if cameraResult != "입력 있음, 카메라 안 켬" { cameraResult = "입력 있음, 카메라 안 켬" }
             return true
         }
         if useCamera && cameraTask == nil && abs(now.timeIntervalSince(lastCameraAt)) >= 60 {
             lastCameraAt = now
-            let id = currentCamera?.id
-            cameraTask = Task { [weak self, camera] in
-                guard !Task.isCancelled else { return }
-                let observation = await camera.check(cameraID:id)
-                guard let self, !Task.isCancelled else { return }
-                self.cameraTask = nil
-                guard self.running, self.suspended.isEmpty, !InputActivity.isLocked() else { return }
-                self.presence = observation
-                self.health.observe(.camera, failed:observation == .unknown, at:Date())
-                switch observation {
-                case .present: self.cameraResult = "사람 보임"
-                case .absent: self.cameraResult = "사람 안 보임"
-                case .unknown: self.cameraResult = "카메라를 쓸 수 없음"
-                }
-                self.inspectFront()
-            }
+            beginCameraCheck(manual: false)
         }
-        return Classifier.isAtDesk(presence:useCamera ? presence : .unknown, idleSeconds:idle)
+        return Classifier.isAtDesk(presence: useCamera ? presence : .unknown, idleSeconds: idle)
     }
 
     private func inspectFront() {
@@ -474,6 +523,7 @@ final class AppModel: NSObject, ObservableObject {
             frontPID = pid
         }
         guard let front = app, pid != ProcessInfo.processInfo.processIdentifier else {
+            if !testingCamera && cameraTask != nil { cancelPresenceCheck() }
             use(nil,at:now)
             return
         }
@@ -687,11 +737,9 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func setCamera(_ on: Bool) {
-        if !on {
-            cancelPresenceCheck()
-            health.observe(.camera,failed:false,at:Date())
-        }
+        resetCamera()
         useCamera = on
+        refreshPermissions()
         requestCameraIfNeeded()
     }
 
@@ -705,8 +753,13 @@ final class AppModel: NSObject, ObservableObject {
     }
 
     func refreshPermissions() {
-        cameraAllowed = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-        cameras = CameraSensor.cameras()
+        let previous = currentCamera?.id
+        let allowed = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        let devices = CameraSensor.cameras()
+        let permissionChanged = allowed != cameraAllowed
+        if permissionChanged { cameraAllowed = allowed }
+        if devices != cameras { cameras = devices }
+        if permissionChanged || previous != currentCamera?.id { resetCamera() }
     }
 
     func dismissScreenGuide() {
