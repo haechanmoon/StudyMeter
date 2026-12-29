@@ -27,13 +27,24 @@ enum Preview {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = view
             view.layoutSubtreeIfNeeded()
-            wait(name.hasPrefix("personal") || name == "compact" || name == "long-day" ? 0.85 : 0.42)
+            wait(name.hasPrefix("welcome") || name.hasPrefix("personal") || name == "compact" || name == "long-day" ? 0.85 : 0.42)
             view.layoutSubtreeIfNeeded()
             guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
             window.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: picture) }
             let file = URL(fileURLWithPath: path + name + ".png")
             try picture.representation(using: .png, properties: [:])!.write(to: file)
             print("Rendered", name)
+        }
+        if ProcessInfo.processInfo.environment["METER_WELCOME_PREVIEWS"] == "1" {
+            if let icon = NSImage(contentsOfFile: "Resources/AppIcon.icns") { NSApp.applicationIconImage = icon }
+            for step in WelcomeStep.allCases {
+                for dark in [false, true] {
+                    let label = "welcome-\(step.rawValue)-" + (dark ? "dark" : "light")
+                    try render(WelcomeFlow(model: model, step: step), label, width: 1060, height: 746, dark: dark)
+                }
+                try render(WelcomeFlow(model: model, step: step), "small-\(step.rawValue)", width: 820, height: 540)
+            }
+            return
         }
         if ProcessInfo.processInfo.environment["METER_HYBRID_PREVIEWS"] == "1" {
             try render(ContentView(model: model), "hybrid-empty", width: 820, height: 540)

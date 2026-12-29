@@ -4,11 +4,14 @@ import Foundation
 struct SiteRules: Codable, Equatable {
     var study: [String]
     var excluded: [String]
+    private(set) var defaultsVersion = 1
+
+    static let uricpaDomain = "uricpa.com"
 
     static let standard = SiteRules(
         study: [
             "codetree.ai", "acmicpc.net", "solved.ac", "programmers.co.kr", "leetcode.com",
-            "chatgpt.com", "chat.openai.com", "toss.tech", "inflearn.com",
+            "chatgpt.com", "chat.openai.com", "toss.tech", "inflearn.com", uricpaDomain,
             "docs.oracle.com", "dev.java", "openjdk.org", "spring.io", "github.com",
             "woowacourse.io", "woowacourse.github.io", "techcourse.woowahan.com"
         ],
@@ -44,11 +47,19 @@ struct SiteRules: Codable, Equatable {
         return domain
     }
 
+    private static func matches(_ domain: String, root: String) -> Bool {
+        domain == root || domain.hasSuffix("." + root)
+    }
+
+    static func isUricpa(_ input: String) -> Bool {
+        guard let domain = host(input) else { return false }
+        return matches(domain, root: uricpaDomain)
+    }
+
     func category(for host: String) -> Category? {
         guard let domain = Self.host(host) else { return nil }
         func matches(_ rule: String) -> Bool {
-            let root = rule.lowercased()
-            return domain == root || domain.hasSuffix("." + root)
+            Self.matches(domain, root: rule.lowercased())
         }
         if excluded.contains(where: matches) { return .distract }
         if study.contains(where: matches) { return .study }
@@ -86,6 +97,21 @@ struct SiteRules: Codable, Equatable {
         return ["slack", "슬랙", "youtube", "유튜브", "youtube music", "유튜브 뮤직",
                 "kakaotalk", "카카오톡", "discord", "디스코드", "messages", "메시지",
                 "netflix", "넷플릭스", "instagram", "인스타그램", "tv", "steam"].contains(name)
+    }
+}
+
+extension SiteRules {
+    // Upgrade old sites.json in memory. The next save records the version,
+    // including when the user removes this default in the site editor.
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(study: try data.decode([String].self, forKey: .study),
+                  excluded: try data.decode([String].self, forKey: .excluded))
+        let previous = try data.decodeIfPresent(Int.self, forKey: .defaultsVersion) ?? 0
+        if previous < 1 && category(for: Self.uricpaDomain) == nil {
+            study.append(Self.uricpaDomain)
+        }
+        defaultsVersion = max(defaultsVersion, previous)
     }
 }
 

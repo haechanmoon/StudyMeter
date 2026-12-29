@@ -98,7 +98,7 @@ struct StudyDial<Status: View>: View {
     }
 }
 
-private struct StudyArc: View, Animatable {
+struct StudyArc: View, Animatable {
     var progress: Double
     let hasGoal: Bool
     let compact: Bool

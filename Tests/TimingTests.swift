@@ -26,6 +26,31 @@ func testTiming() {
         return clock
     }
 
+    let lecture = Reading(.study, "공부 사이트", app: "Google Chrome", domain: "www.uricpa.com")
+    let videoLock: [String: Any] = ["AssertType": "PreventUserIdleDisplaySleep", "AssertLevel": 255,
+                                "AssertName": "Video Wake Lock"]
+    check("A playing Chrome video can keep an active academy tab studying without camera",
+          LecturePlayback.continues(lecture, sites: .standard, cameraEnabled: false) { LecturePlayback.isVideo(videoLock) })
+    check("A stopped video or an audio-only wake lock cannot count as video",
+          !LecturePlayback.isVideo(videoLock.merging(["AssertLevel": 0]) { _, b in b }) &&
+          !LecturePlayback.isVideo(videoLock.merging(["AssertName": "Audio Wake Lock"]) { _, b in b }) &&
+          !LecturePlayback.isVideo(videoLock.merging(["AssertType": "PreventUserIdleSystemSleep"]) { _, b in b }))
+    let idle = Reading(.away, "입력 없음")
+    let countWhenPaused = LecturePlayback.continues(lecture, sites: .standard, cameraEnabled: false) { false }
+    let watched = timeline(0, (lecture, 3 * 60_000), (lecture, 27 * 60_000),
+                           (countWhenPaused ? lecture : idle, 60_000))
+    check("Thirty minutes of playing and one minute paused while idle count just thirty minutes",
+          watched.studyMS == 30 * 60_000 && !countWhenPaused)
+    let excluded = SiteRules(study: ["uricpa.com"], excluded: ["www.uricpa.com"])
+    let otherTab = Reading(.study, "공부 사이트", app: "Google Chrome", domain: "codetree.ai")
+    let privateTab = Reading(.unclear, "사이트 확인 불가", app: "Google Chrome")
+    var probes = 0
+    func queried(_ value: Reading?, _ camera: Bool = false, _ sites: SiteRules = .standard) -> Bool {
+        LecturePlayback.continues(value, sites: sites, cameraEnabled: camera) { probes += 1; return true }
+    }
+    check("No video override or probe for camera, excluded, private or unrelated tabs",
+          !queried(lecture, true) && !queried(lecture, false, excluded) && !queried(privateTab) &&
+          !queried(nil) && !queried(otherTab) && !queried(editor) && probes == 0)
     // In the sampling version these six seconds occupied two whole minutes.
     let edge = timeline(59_000, (editor, 6_000))
     let six = edge.pending.map(\.row)

@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import AVFoundation
 import Vision
 
@@ -11,6 +12,35 @@ enum ImageReader {
         let faceFound = (face.results ?? []).contains { $0.confidence > 0.5 }
         let bodyFound = (body.results ?? []).contains { $0.confidence > 0.5 }
         return faceFound || bodyFound
+    }
+}
+
+/// A visible playing video can hold Chrome's display awake without any
+/// keyboard input. This is a browser-process hint, never proof of a specific
+/// video. Only use it after a normal study tab at the academy was identified.
+enum LecturePlayback {
+    static func continues(_ source: Reading?, sites: SiteRules, cameraEnabled: Bool,
+                          hasVideo: () -> Bool) -> Bool {
+        guard !cameraEnabled, let row = source?.row, row.category == .study,
+              Classifier.isChrome(row.app), SiteRules.isUricpa(row.title),
+              sites.category(for: row.title) == .study else { return false }
+        return hasVideo()
+    }
+
+    static func isVideo(_ assertion: [String: Any]) -> Bool {
+        guard let type = assertion["AssertType"] as? String,
+              type == "PreventUserIdleDisplaySleep" || type == "NoDisplaySleepAssertion",
+              assertion["AssertName"] as? String == "Video Wake Lock",
+              let level = assertion["AssertLevel"] as? NSNumber else { return false }
+        return level.uint32Value == kIOPMAssertionLevelOn
+    }
+
+    static func playing(in pid: pid_t) -> Bool {
+        var snapshot: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&snapshot) == kIOReturnSuccess,
+              let processes = snapshot?.takeRetainedValue() as NSDictionary?,
+              let chrome = processes[NSNumber(value: pid)] as? [[String: Any]] else { return false }
+        return chrome.contains(where: isVideo)
     }
 }
 

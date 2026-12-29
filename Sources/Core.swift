@@ -139,7 +139,8 @@ enum Classifier {
         }
     }
 
-    static func application(app: String, bundleID: String?, rules: Rules) -> (Category, String, ActivitySource) {
+    // Keep explicit rules and protected apps ahead of any per-bundle choices.
+    static func configuredApplication(app: String, bundleID: String?, rules: Rules) -> (Category, String, ActivitySource)? {
         let source = ActivitySource(app: app)
         if bundleID == "com.google.Chrome" || isChrome(app) {
             return (.unclear, "사이트 확인 불가", source)
@@ -151,6 +152,31 @@ enum Classifier {
             return (.study, "공부 앱", ActivitySource(app: name))
         }
         if !app.isEmpty && containsApp(app, rules.studyApps) {
+            return (.study, "공부 앱", source)
+        }
+        return nil
+    }
+
+    static let goodnotesBundleID = "com.goodnotesapp.x"
+    private static let goodnotesNames = ["Goodnotes", "Goodnotes 5", "Goodnotes 6", "굿노트", "굿노트 5", "굿노트 6"]
+
+    static func application(app: String, bundleID: String?, rules: Rules,
+                            choice: ((String?, String) -> Category?)? = nil) -> (Category, String, ActivitySource) {
+        if let configured = configuredApplication(app: app, bundleID: bundleID, rules: rules) {
+            return configured
+        }
+        // Existing installs can already have a saved exclusion for Goodnotes.
+        // Resolve the default at read time so no user's rules file needs rewriting.
+        let id = bundleID?.lowercased() ?? ""
+        let goodnotes = id.isEmpty ? containsApp(app, goodnotesNames) : id == goodnotesBundleID
+        let source = ActivitySource(app: goodnotes ? "Goodnotes" : app)
+        if goodnotes && rules.distractApps.contains(where: { containsApp($0, goodnotesNames) }) {
+            return (.distract, "제외 앱", source)
+        }
+        if let selected = choice?(bundleID, source.app) {
+            return (selected, "앱 분류 설정", source)
+        }
+        if goodnotes {
             return (.study, "공부 앱", source)
         }
         return (.unclear, "미등록 앱", source)
@@ -174,6 +200,7 @@ struct Activity: Identifiable, Equatable {
     var displayName: String {
         guard !title.isEmpty else { return app.isEmpty ? "확인할 수 없는 앱" : app }
         guard Classifier.isChrome(app) else { return title }
+        if SiteRules.isUricpa(title) { return "우리경영아카데미" }
         let names = ["codetree.ai": "코드트리", "acmicpc.net": "백준", "programmers.co.kr": "프로그래머스",
                      "toss.tech": "토스 테크",
                      "leetcode.com": "LeetCode", "inflearn.com": "인프런", "youtube.com": "YouTube",

@@ -235,6 +235,7 @@ struct ActivityIcon: View {
     private var image: Image {
         if Classifier.isChrome(item.app) {
             let host = SiteRules.host(item.title) ?? ""
+            if SiteRules.isUricpa(host) { return Image(systemName: "graduationcap") }
             if host == "chatgpt.com" || host.hasSuffix(".chatgpt.com") ||
                 host == "chat.openai.com" || host.hasSuffix(".chat.openai.com") { return chatGPT }
             if host == "slack.com" || host.hasSuffix(".slack.com") { return Image(systemName: "bubble.left.and.bubble.right") }
@@ -251,6 +252,7 @@ struct ActivityIcon: View {
         switch Classifier.normalize(item.app) {
         case "intellij idea", "intellij idea ce", "code", "visual studio code": return Image(systemName: "curlybraces")
         case "터미널", "terminal": return Image(systemName: "terminal")
+        case "goodnotes", "굿노트": return Image(systemName: "square.and.pencil")
         case "chatgpt": return chatGPT
         case "slack", "슬랙": return Image(systemName: "bubble.left.and.bubble.right")
         case "메시지", "messages", "카카오톡", "kakaotalk", "discord": return Image(systemName: "bubble.left")

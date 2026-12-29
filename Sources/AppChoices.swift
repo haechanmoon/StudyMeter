@@ -16,8 +16,8 @@ struct AppChoices: Codable, Equatable {
         guard let id = bundleID, id.utf8.count <= 255, id.contains("."),
               id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                                    (97...122).contains($0) || $0 == 45 || $0 == 46 }),
-              WindowStudy.eligible(app: app, bundleID: id,
-                  classification: Classifier.application(app: app, bundleID: id, rules: .standard).0)
+              Classifier.configuredApplication(app: app, bundleID: id, rules: .standard) == nil,
+              WindowStudy.eligible(app: app, bundleID: id, classification: .unclear)
         else { return nil }
         let key = id.lowercased()
         let blocked = ["com.apple.terminal", "com.openai.chat", "com.openai.codex",
@@ -58,7 +58,7 @@ extension Store {
         var choices = try loadAppChoices()
         let rules = FileManager.default.fileExists(atPath: rulesURL.path) ? try loadRules() : .standard
         guard category != .away, let key = AppChoices.identity(for: item, in: original),
-              Classifier.application(app: item.app, bundleID: key, rules: rules).0 == .unclear
+              Classifier.configuredApplication(app: item.app, bundleID: key, rules: rules) == nil
         else { throw SiteRegistrationError.unavailable }
         if remember {
             choices.choices[key] = category == .unclear ? nil : category

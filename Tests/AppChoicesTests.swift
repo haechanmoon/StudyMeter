@@ -1,6 +1,31 @@
 import Foundation
 
 func testAppChoices() {
+    let goodnotesID = "com.goodnotesapp.x"
+    let oldRules = Rules(studyApps: ["My IDE"], distractApps: [])
+    let notes = Classifier.application(app: "", bundleID: goodnotesID, rules: oldRules)
+    check("Goodnotes on upgraded Macs uses the bundle ID without reading a window title",
+          notes.0 == .study && notes.2.app == "Goodnotes" && notes.2.domain.isEmpty &&
+          !WindowStudy.eligible(app: notes.2.app, bundleID: goodnotesID, classification: notes.0))
+    check("Goodnotes supports exact localized names if the app ID is unavailable",
+          ["GoodNotes", "GoodNotes 5", "Goodnotes 6", "굿노트", "굿노트 6"].allSatisfy {
+              Classifier.application(app: $0, bundleID: nil, rules: .standard).0 == .study
+          })
+    check("Goodnotes never matches other apps, helpers or browsers",
+          Classifier.application(app: "Goodnotes Helper", bundleID: nil, rules: .standard).0 == .unclear &&
+          Classifier.application(app: "Goodnotes", bundleID: goodnotesID + ".helper", rules: .standard).0 == .unclear &&
+          Classifier.application(app: "Goodnotes", bundleID: "com.google.Chrome", rules: .standard).0 == .unclear &&
+          Classifier.application(app: "Goodnotes", bundleID: "com.tinyspeck.slackmacgap", rules: .standard).0 == .distract)
+    let optOut = Rules(studyApps: [], distractApps: ["Goodnotes"])
+    check("Goodnotes respects explicit exclusions after a language change",
+          Classifier.application(app: "굿노트", bundleID: goodnotesID, rules: optOut).0 == .distract)
+    let stored = Data(#"{"choices":{"com.goodnotesapp.x":"distract"}}"#.utf8)
+    let saved = try? JSONDecoder().decode(AppChoices.self, from: stored)
+    check("Pre-update Goodnotes exclusion wins over the new study default", saved.map {
+        Classifier.application(app: "Goodnotes", bundleID: goodnotesID, rules: .standard,
+                               choice: $0.category).0 == .distract
+    } == true)
+
     let day = "2026-12-20", otherDay = "2026-12-19"
     let app = "Study Notes", bundle = "io.example.StudyNotes"
     let item = Activity(app: app, title: "", category: .unclear, minutes: 1)

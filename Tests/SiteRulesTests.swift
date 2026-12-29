@@ -39,7 +39,42 @@ func testSiteRules() {
           ["Slack", "슬랙", "YouTube", "youtube music", "Discord", "카카오톡", "KakaoTalk"].allSatisfy(SiteRules.isExcludedApp) &&
           !SiteRules.isExcludedApp("Google Chrome") && !SiteRules.isExcludedApp("Slack tutorial"))
     check("Site rules persist", (try? JSONDecoder().decode(SiteRules.self, from: JSONEncoder().encode(custom))) == custom)
+    testUricpaRules()
     testQuickRegistration()
+}
+
+private func testUricpaRules() {
+    check("Uricpa and its lecture subdomains count on new installs",
+          ["uricpa.com", "https://WWW.URICPA.COM/lecture", "player.video.uricpa.com."].allSatisfy {
+              SiteRules.isUricpa($0) && Classifier.chrome($0, sites: .standard).0 == .study
+          })
+    check("Uricpa matches only host boundaries, never other sites or URL parameters",
+          ["noturicpa.com", "uricpa.com.example.org", "example.org/?next=uricpa.com",
+           "https://uricpa.com@example.org/"].allSatisfy {
+              !SiteRules.isUricpa($0) && Classifier.chrome($0, sites: .standard).0 == .unclear
+          })
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = Store(folder: folder)
+    do {
+        try store.write(["study": ["example.org"], "excluded": ["rest.uricpa.com"]], to: store.sitesURL)
+        var upgraded = try store.loadSites()
+        check("Upgrade adds only Uricpa and respects excluded subdomains",
+              upgraded.study == ["example.org", "uricpa.com"] && upgraded.excluded == ["rest.uricpa.com"] &&
+              upgraded.category(for: "video.uricpa.com") == .study &&
+              upgraded.category(for: "a.rest.uricpa.com") == .distract)
+        upgraded.study.removeAll { $0 == "uricpa.com" }
+        try store.saveSites(upgraded)
+        let reloaded = try store.loadSites()
+        check("Removing the new default survives future launches",
+              reloaded == upgraded && reloaded.category(for: "player.uricpa.com") == nil)
+        try store.write(["study": ["example.org"], "excluded": ["uricpa.com"]], to: store.sitesURL)
+        let excluded = try store.loadSites()
+        check("Earlier Uricpa exclusions survive upgrade",
+              excluded.study == ["example.org"] && excluded.category(for: "www.uricpa.com") == .distract)
+        try store.write(["study": ["uricpa.com"], "excluded": []], to: store.sitesURL)
+        check("Earlier Uricpa study rules are never duplicated", try store.loadSites().study == ["uricpa.com"])
+    } catch { check("Unexpected Uricpa migration error \(error)", false) }
 }
 
 private func testQuickRegistration() {

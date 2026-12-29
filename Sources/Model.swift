@@ -131,6 +131,8 @@ final class AppModel: NSObject, ObservableObject {
         catch { transferInvalid = true; problem = "이전 티어 정보를 읽을 수 없어 점수 계산을 보류했어요." }
         do { sites = try store.loadSites(); appChoices = try store.loadAppChoices() }
         catch { problem = "사이트 목록을 읽을 수 없어 기본 목록을 사용해요." }
+        if FileManager.default.fileExists(atPath: store.rulesURL.path),
+           let saved = try? store.loadRules() { rules = saved }
         refreshPermissions()
         reload()
         // Load older days once off the main thread. Prefer edits and new
@@ -165,6 +167,23 @@ final class AppModel: NSObject, ObservableObject {
 
     // MARK: 자동 실행
 
+    @Published private(set) var welcomeStep: WelcomeStep?
+    private var firstSetup = false
+
+    func visitWelcome(_ step: WelcomeStep) {
+        if firstSetup { step.save(in: .standard) }
+        welcomeStep = step
+    }
+
+    func closeWelcome(startMeasuring: Bool) {
+        if firstSetup {
+            WelcomeStep.finish(in: .standard)
+            firstSetup = false
+        }
+        welcomeStep = nil
+        if startMeasuring && !running { start() }
+    }
+
     func launch() {
         watchLifecycle()
         opensAtLogin = SMAppService.mainApp.status == .enabled
@@ -188,6 +207,8 @@ final class AppModel: NSObject, ObservableObject {
         let launch = MeasurementLaunch(defaults: .standard, build: Int(build ?? "") ?? 0,
                                        hasRules: FileManager.default.fileExists(atPath: store.rulesURL.path),
                                        screenAllowed: screenAllowed)
+        firstSetup = launch.welcome != nil
+        welcomeStep = launch.welcome
         showScreenGuide = launch.showScreenGuide
         if launch.resume { start() }
         #endif
@@ -263,6 +284,8 @@ final class AppModel: NSObject, ObservableObject {
 
     func start() {
         guard !running else { return }
+        // The menu bar can also start measurement while setup is visible.
+        if welcomeStep != nil { closeWelcome(startMeasuring: false) }
         running = true
         UserDefaults.standard.set(true, forKey: "measureOnOpen")
         status = "측정을 시작하는 중"
@@ -527,12 +550,15 @@ final class AppModel: NSObject, ObservableObject {
             use(nil,at:now)
             return
         }
-        guard atDesk(idle:InputActivity.idleSeconds(),now:date) else {
+        let id = front.bundleIdentifier
+        let atKeyboard = atDesk(idle: InputActivity.idleSeconds(), now: date)
+        guard atKeyboard || (id == "com.google.Chrome" &&
+              LecturePlayback.continues(activeChrome, sites: sites, cameraEnabled: useCamera,
+                                         hasVideo: { LecturePlayback.playing(in: front.processIdentifier) })) else {
             if probe != nil || clock.current?.row.category != .away { invalidateSource() }
             use(Reading(.away, presence == .absent ? "얼굴이 안 보임" : "입력 없음"),at:now)
             return
         }
-        let id = front.bundleIdentifier
         if id == "com.google.Chrome" {
             if let recent = activeChrome { use(recent,at:now) }
             else if switched || clock.current?.row.category == .away {
@@ -548,7 +574,8 @@ final class AppModel: NSObject, ObservableObject {
             return
         }
         if switched { health.observe(.chrome,failed:false,at:date) }
-        let (category, reason, source) = Classifier.application(app:front.localizedName ?? "",bundleID:id,rules:rules)
+        let (category, reason, source) = Classifier.application(
+            app: front.localizedName ?? "", bundleID: id, rules: rules, choice: appChoices.category)
         func native(_ type: Category, _ reason: String, _ title: String? = nil) -> Reading {
             Reading(type,reason,app:source.app,bundle:id,chat:title)
         }
@@ -560,8 +587,6 @@ final class AppModel: NSObject, ObservableObject {
                 health.observe(.screen, failed: !screenAllowed && !AXIsProcessTrusted(), at:date)
             }
             use(native(category,reason,stableName),at:now)
-        } else if category == .unclear, let chosen = appChoices.category(for:id,app:source.app) {
-            use(native(chosen,"앱 분류 설정"),at:now)
         } else if WindowStudy.eligible(app:source.app,bundleID:id,classification:category) {
             checkScreenAccess()
             let allowed = screenAllowed
@@ -605,6 +630,15 @@ final class AppModel: NSObject, ObservableObject {
             self.health.observe(.chrome,failed:failed,at:now.date)
             let (category,reason,source) = Classifier.chrome(host,sites:self.sites)
             let reading = Reading(category,reason,app:source.app,domain:source.domain,chat:name)
+            // A tab may change while we await the Apple Event. Never extend the
+            // lecture exception to the next site or a private/unreadable tab.
+            if !self.useCamera && !Classifier.isAtDesk(presence: .unknown, idleSeconds: InputActivity.idleSeconds()),
+               !LecturePlayback.continues(reading, sites: self.sites, cameraEnabled: false,
+                                           hasVideo: { LecturePlayback.playing(in: front.processIdentifier) }) {
+                self.invalidateSource()
+                self.use(Reading(.away, "입력 없음"), at: now)
+                return
+            }
             if self.activeChrome == nil, !failed, host != nil {
                 self.clock.resolveChrome(reading,at:now)
             }
@@ -729,6 +763,10 @@ final class AppModel: NSObject, ObservableObject {
             problem = "고친 내용을 저장하지 못했어요."
         }
         reload()
+    }
+
+    func welcomeCategory(app: String, id: String?) -> Category {
+        Classifier.application(app: app, bundleID: id, rules: rules, choice: appChoices.category).0
     }
 
     func saveSites(_ value: SiteRules) throws {

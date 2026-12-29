@@ -529,6 +529,7 @@ private extension MeasurementHealth.Check {
 struct StudyMeterApp: App {
     @StateObject private var model: AppModel
     @ObservedObject private var friends: Friends
+    @Environment(\.openWindow) private var openWindow
     @State private var checkingNotification = false
     #if canImport(Sparkle) && !PREVIEW
     private let updates = StudyUpdates()
@@ -542,7 +543,13 @@ struct StudyMeterApp: App {
     }
 
     var body: some Scene {
-        Window("StudyMeter", id: "main") { ContentView(model: model) }
+        Window("StudyMeter", id: "main") {
+            if let step = model.welcomeStep {
+                WelcomeFlow(model: model, step: step)
+            } else {
+                ContentView(model: model)
+            }
+        }
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: 1060, height: 746)
             .commands {
@@ -550,6 +557,14 @@ struct StudyMeterApp: App {
                 UpdateCommands(updates: updates)
                 #endif
                 CommandGroup(after: .help) {
+                    Button("시작 안내 다시 보기") {
+                        openWindow(id: "main")
+                        NSApp.activate()
+                        guard NSApp.mainWindow?.attachedSheet == nil, model.welcomeStep == nil,
+                              !model.showScreenGuide else { return }
+                        model.visitWelcome(.welcome)
+                    }
+                    .disabled(model.showScreenGuide)
                     Button(checkingNotification ? "알림 확인 중…" : "공부 시작 알림 테스트") {
                         guard !checkingNotification else { return }
                         checkingNotification = true
