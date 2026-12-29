@@ -90,41 +90,100 @@ struct SiteEditor: View {
 struct ScreenAccessGuide: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showRecovery = false
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label {
-                Text("화면 기록 권한을 확인해 주세요")
-                    .font(.system(size: 18, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            } icon: {
-                Image(systemName: "text.viewfinder")
-                    .font(.system(size: 21, weight: .medium)).foregroundStyle(Color.blueInk)
-            }
-            Text("Mac용 ChatGPT 대화 제목과 미분류 앱의 글자를 읽을 때 필요해요. 권한 없이도 공부 시간은 기록돼요.")
-                .font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(Color.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-            if let hint = model.screenSettingsHint {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(hint)
-                    Text("목록에 없다면 + 버튼으로 현재 앱을 추가하세요. 이미 켜져 있는데도 연결되지 않으면 목록에서 뺀 뒤 다시 추가하세요.")
-                    Button("Finder에서 현재 앱 보기") {
-                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                    }.buttonStyle(.plain).foregroundStyle(Color.blueInk)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label {
+                    Text("화면 기록 권한을 다시 연결해 주세요")
+                        .font(.system(size: 18, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                } icon: {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 21, weight: .medium)).foregroundStyle(Color.blueInk)
                 }
-                .font(.callout).lineSpacing(3).foregroundStyle(Color.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12).background(Color.side, in: RoundedRectangle(cornerRadius: 10))
+                Text("ChatGPT 대화별 시간 측정과 미분류 앱 인식에 필요해요.")
+                    .foregroundStyle(Color.secondaryInk)
             }
+            VStack(alignment: .leading, spacing: 10) {
+                step(1, "아래 **설정 열기**를 눌러요.")
+                step(2, "목록에서 **StudyMeter**를 켜요.")
+                step(3, "**종료 후 다시 열기**가 보이면 선택해요.")
+                if model.screenSettingsOpened == false, let hint = model.screenSettingsHint {
+                    Text(hint).settingsNote()
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    showRecovery.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .rotationEffect(.degrees(showRecovery ? 90 : 0))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showRecovery)
+                            .frame(width: 12).accessibilityHidden(true)
+                        Text("이미 켜져 있는데도 안 되나요?").fontWeight(.medium)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showRecovery ? "펼쳐짐" : "접힘")
+                .accessibilityHint(showRecovery ? "해결 방법 접기" : "해결 방법 펼치기")
+                if showRecovery {
+                    VStack(alignment: .leading, spacing: 9) {
+                        step(1, "**StudyMeter**를 선택하고 **−** 버튼을 눌러요.")
+                        step(2, "**+** 버튼을 눌러 **StudyMeter**를 다시 추가해요.")
+                        step(3, "권한을 허용하고 앱을 다시 열어요.")
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("Finder에서 StudyMeter 위치 보기")
+                                Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+                            }
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.blueInk)
+                        .padding(.leading, 30).padding(.vertical, 2)
+                    }
+                    .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 12)
+                }
+            }
+            .background(Color.side, in: RoundedRectangle(cornerRadius: 10))
             HStack(spacing: 10) {
                 Spacer()
                 Button("나중에") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("시스템 설정 열기", action: model.openScreenSettings)
-                    .keyboardShortcut(.defaultAction).tint(Color.meter(0x504ee3, 0x5755d7))
+                Button(action: model.openScreenSettings) {
+                    HStack(spacing: 5) {
+                        Text("설정 열기")
+                        Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+                    }
+                }
+                .keyboardShortcut(.defaultAction).tint(Color.meter(0x504ee3, 0x5755d7))
             }
-            .controlSize(.large).padding(.top, 4)
+            .controlSize(.large)
         }
-        .padding(24).frame(width: 436).foregroundStyle(Color.ink)
+        .font(.system(size: 13.5)).foregroundStyle(Color.ink)
+        .padding(24).frame(width: 436).fixedSize()
+        // macOS can retain the initial sheet height as the help section expands.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
+        .frame(height: contentHeight)
+    }
+
+    private func step(_ number: Int, _ instruction: LocalizedStringKey) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(verbatim: String(number))
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.blueInk).frame(width: 20, height: 20)
+                .background(Color.studyAccent.opacity(0.12), in: Circle())
+            Text(instruction).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -132,6 +191,7 @@ struct MeterSettings: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var editSites = false
+    @State private var showScreenHelp = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,6 +224,8 @@ struct MeterSettings: View {
                             if model.screenAllowed {
                                 Text("자동").font(.callout).foregroundStyle(Color.muted)
                             } else {
+                                Button("연결 방법") { showScreenHelp = true }
+                                    .buttonStyle(.link).accessibilityLabel("화면 기록 권한 연결 방법")
                                 Button("화면 기록 권한 설정", action: model.openScreenSettings)
                             }
                         }
@@ -194,6 +256,10 @@ struct MeterSettings: View {
         }.frame(width: 500, height: 500)
         .onAppear { model.checkScreenAccess() }
         .sheet(isPresented: $editSites) { SiteEditor(model: model) }
+        .sheet(isPresented: $showScreenHelp) { ScreenAccessGuide(model: model) }
+        .onChange(of: model.screenAllowed) { _, allowed in
+            if allowed { showScreenHelp = false }
+        }
     }
 }
 

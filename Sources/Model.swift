@@ -47,7 +47,13 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var health = MeasurementHealth()
     @Published private(set) var screenAllowed = false
     @Published private(set) var showScreenGuide = false
-    @Published private(set) var screenSettingsHint: String?
+    @Published private(set) var screenSettingsOpened: Bool?
+    var screenSettingsHint: String? {
+        guard let opened = screenSettingsOpened else { return nil }
+        return opened
+            ? "StudyMeter를 켜고 ‘종료 후 다시 열기’가 보이면 선택해 주세요."
+            : "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 StudyMeter를 켜세요."
+    }
     private var permissionCheck: Task<Void, Never>?
     @Published var useCamera = UserDefaults.standard.bool(forKey: "cameraEnabled") {
         didSet { UserDefaults.standard.set(useCamera, forKey: "cameraEnabled") }
@@ -704,7 +710,7 @@ final class AppModel: NSObject, ObservableObject {
             permissionCheck?.cancel()
             permissionCheck = nil
             health.observe(.screen, failed: false, at: Date())
-            screenSettingsHint = nil
+            screenSettingsOpened = nil
             showScreenGuide = false
         }
         #endif
@@ -722,10 +728,7 @@ final class AppModel: NSObject, ObservableObject {
             checkScreenAccess()
             guard !screenAllowed else { return }
         }
-        let opened = openPrivacySettings("Privacy_ScreenCapture")
-        screenSettingsHint = opened
-            ? "StudyMeter를 켜고 ‘종료 후 다시 열기’가 보이면 선택해 주세요."
-            : "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 StudyMeter를 켜세요."
+        screenSettingsOpened = openPrivacySettings("Privacy_ScreenCapture")
         permissionCheck?.cancel()
         permissionCheck = Task { [weak self] in
             // Bounded local checks while the user is in System Settings.
