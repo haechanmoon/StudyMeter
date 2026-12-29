@@ -1,6 +1,22 @@
 import Foundation
 import SwiftUI
 
+// Checkpoints are relative to each sender, never a synchronized wall-clock burst.
+enum FriendSync {
+    static func shouldPublish(_ value: SharedTime, after previous: SharedTime?,
+                              elapsed: TimeInterval, legacyOnline: Bool) -> Bool {
+        guard let previous, value.day == previous.day,
+              value.studying == previous.studying else { return true }
+        // A stopped timer publishes only genuine corrections, never a keepalive.
+        guard value.studying else { return previous != value }
+        if value.minutes < previous.minutes { return true }
+        // Older viewers expire a studying friend after three minutes.
+        return elapsed < 0 || elapsed >= (legacyOnline ? 120 : 300)
+    }
+}
+
+private struct UpdateReceipt: Decodable { let ack: Bool }
+
 /// Only a confirmed link can start sharing. Serialize transitions and timer updates
 /// so removing the final friend also clears an update already in flight.
 @MainActor
@@ -25,6 +41,8 @@ final class Friends: ObservableObject {
     private var ticker: Task<Void, Never>?
     private var sending = false
     private var needsRefresh = false
+    private var pendingPeers = Set<String>()
+    private var lastFullRead = Date.distantPast
     private var pending: (String,[String:String])?
     private var nextAttempt = Date.distantPast
     private var retry = false
@@ -52,6 +70,19 @@ final class Friends: ObservableObject {
         guard enabled else { return }
         schedule()
         refresh()
+    }
+
+    func refreshIfStale() {
+        if Date().timeIntervalSince(lastFullRead) >= 300 { refresh() }
+    }
+
+    private func invalidate(_ id: String?) {
+        guard let id, observed?.members.contains(where: { $0.id == id }) == true else {
+            refresh()
+            return
+        }
+        if !needsRefresh { pendingPeers.insert(id) }
+        drain()
     }
 
     func refresh() {
@@ -133,6 +164,12 @@ final class Friends: ObservableObject {
         }
     }
 
+    private func shouldPublish(_ value: SharedTime) -> Bool {
+        let legacy = members.contains { $0.sparse != true && ($0.studying || $0.state == "rest") }
+        return !sharing || FriendSync.shouldPublish(value, after: lastPublished?.value,
+            elapsed: -(lastPublished?.date.timeIntervalSinceNow ?? 0), legacyOnline: legacy)
+    }
+
     private func drain() {
         guard !sending else { return }
         let op: String
@@ -144,11 +181,18 @@ final class Friends: ObservableObject {
         } else {
             guard enabled, nextAttempt <= Date() else { return }
             if pendingHide { op = "hide" }
-            else if needsRefresh || retry { op = "read"; needsRefresh = false }
-            else if !members.isEmpty, defaults.bool(forKey: Self.consentKey), let value,
-                    !sharing || lastPublished?.value != value || (lastPublished?.date.timeIntervalSinceNow ?? -121) <= -120 {
+            else if needsRefresh || retry {
+                op = "read"
+                needsRefresh = false
+                pendingPeers.removeAll()
+            } else if !members.isEmpty, defaults.bool(forKey: Self.consentKey),
+                      let value, shouldPublish(value) {
                 op = sharing ? "update" : "share"
                 fields = value.fields
+                fields["sync"] = "2"
+            } else if let id = pendingPeers.popFirst() {
+                op = "read"
+                fields["peer"] = id
             } else { return }
         }
         sending = true
@@ -159,6 +203,27 @@ final class Friends: ObservableObject {
             self.sending = false
             self.drain()
         }
+    }
+
+    private func receive(_ response: FriendSnapshot, requested: String?, after op: String) {
+        guard let id = response.partial else {
+            lastFullRead = Date()
+            accept(response, after: op)
+            return
+        }
+        // Never interpret one changed friend as the entire list. Reconcile
+        // membership, invitation, or consent changes with a full read.
+        guard id == requested, let previous = observed,
+              let index = previous.members.firstIndex(where: { $0.id == id }),
+              response.members.count == 1, response.members[0].id == id,
+              previous.sharing == response.sharing, previous.code == response.code else {
+            needsRefresh = true
+            return
+        }
+        var raw = previous.members
+        raw[index] = response.members[0]
+        accept(FriendSnapshot(name: response.name, sharing: response.sharing, code: response.code,
+                              expiresAt: response.expiresAt, members: raw), after: op)
     }
 
     private func accept(_ snapshot: FriendSnapshot, after action: String = "read") {
@@ -194,9 +259,11 @@ final class Friends: ObservableObject {
 
     private func perform(_ op: String, fields: [String:String]) async {
         do {
+            let sentAt = Date()
             let data = try await network.call(op,fields)
-            let snapshot = try FriendSnapshot.decode(data)
-            if op == "hide" && !snapshot.sharing {
+            let receipt = op == "update" && (try? JSONDecoder().decode(UpdateReceipt.self, from: data))?.ack == true
+            let snapshot = receipt ? nil : try FriendSnapshot.decode(data)
+            if op == "hide", snapshot?.sharing == false {
                 defaults.removeObject(forKey: Self.hideKey)
                 pendingHide = false
             }
@@ -207,14 +274,14 @@ final class Friends: ObservableObject {
                                       runMinutes: fields["runMinutes"].flatMap(Int.init),
                                       weekMinutes: fields["weekMinutes"].flatMap(Int.init),
                                       tierUnits: fields["tierUnits"].flatMap(Int.init))
-                lastPublished = (Date(), sent)
+                lastPublished = (sentAt, sent)
             }
-            accept(snapshot, after: op)
+            if let snapshot { receive(snapshot, requested: fields["peer"], after: op) }
             if retry || (op != "read" && op != "update") { message = nil }
             retry = false
             nextAttempt = .distantPast
             if !members.isEmpty || (code != nil && (expiresAt?.timeIntervalSinceNow ?? 0) > 0) {
-                await network.listen { [weak self] in Task { @MainActor in self?.refresh() } }
+                await network.listen { [weak self] peer in Task { @MainActor in self?.invalidate(peer) } }
             } else {
                 await network.close()
             }

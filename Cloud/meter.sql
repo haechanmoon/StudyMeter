@@ -1,4 +1,4 @@
--- StudyMeter 2.0. No study-room data or configuration is changed.
+-- StudyMeter 2.1.5. No study-room data or configuration is changed.
 begin;
 create schema if not exists meter_private;
 revoke all on schema meter_private from public, anon, authenticated;
@@ -19,6 +19,8 @@ alter table meter_private.people add column if not exists week_minutes int
 -- A missing value means the client hasn't published a tier yet.
 alter table meter_private.people add column if not exists tier_units bigint
   check (tier_units between 0 and 3600000000000 and tier_units % 360000 = 0);
+-- Opt-in per latest published snapshot. Old senders keep the three-minute lease.
+alter table meter_private.people add column if not exists sparse boolean;
 create table if not exists meter_private.pairs (
   a uuid references meter_private.people(id) on delete cascade,
   b uuid references meter_private.people(id) on delete cascade,
@@ -34,6 +36,8 @@ returns jsonb language plpgsql security definer set search_path='' as $meter$
 declare
   me uuid := auth.uid();
   peer uuid;
+  requested uuid;
+  notice jsonb := '{}'::jsonb;
   nick text := btrim(args->>'name');
   study_time timestamp := (now() at time zone 'Asia/Seoul') - interval '5 hours';
   today text := to_char(study_time,'YYYY-MM-DD');
@@ -47,6 +51,12 @@ declare
   result jsonb;
 begin
   if me is null then raise exception 'Unauthorized'; end if;
+  if op='read' and args ? 'peer' then
+    if jsonb_typeof(args->'peer') is distinct from 'string'
+       or args->>'peer' !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      then return '{"error":"invalid"}'::jsonb; end if;
+    requested := (args->>'peer')::uuid;
+  end if;
   if op in ('invite','join','rename') then
     if coalesce(length(nick),0) not between 1 and 20 or nick ~ '[[:cntrl:]]' then
       return '{"error":"name"}'::jsonb;
@@ -54,7 +64,10 @@ begin
     insert into meter_private.people(id,nickname) values(me,nick) on conflict(id) do nothing;
   end if;
   select * into person from meter_private.people where id=me for update;
-  if not found then return '{"name":"","sharing":false,"members":[]}'::jsonb; end if;
+  if not found then
+    return '{"name":"","sharing":false,"members":[]}'::jsonb ||
+      case when requested is null then '{}'::jsonb else jsonb_build_object('partial',requested) end;
+  end if;
 
   case op
   when 'invite' then
@@ -85,7 +98,7 @@ begin
       perform realtime.send('{}'::jsonb,'changed','meter:'||peer::text,true);
     end if;
   when 'hide' then
-    update meter_private.people set sharing=false,minutes=null,run_minutes=null,week_minutes=null,tier_units=null,
+    update meter_private.people set sharing=false,sparse=null,minutes=null,run_minutes=null,week_minutes=null,tier_units=null,
       study_day=null,studying=null,seen=null where id=me;
     send_changes := person.sharing;
   when 'share', 'update' then
@@ -132,7 +145,10 @@ begin
     -- An update from an older client clears unsupported fields.
     update meter_private.people set sharing=true,study_day=sent_day,minutes=(args->>'minutes')::int,
       run_minutes=active_run,week_minutes=week_total,tier_units=tier_credit,
+      sparse=case when args->>'sync'='2' then true end,
       studying=(args->>'studying')::boolean,seen=now() where id=me;
+    -- Only this ID, already visible to direct friends, leaves via Realtime.
+    notice := jsonb_build_object('peer',me);
     send_changes := true;
   when 'forget' then
     for peer in select case when a=me then b else a end from meter_private.pairs where a=me or b=me loop
@@ -149,8 +165,12 @@ begin
   end if;
   if send_changes then
     for peer in select case when a=me then b else a end from meter_private.pairs where a=me or b=me loop
-      perform realtime.send('{}'::jsonb,'changed','meter:'||peer::text,true);
+      perform realtime.send(notice,'changed','meter:'||peer::text,true);
     end loop;
+    -- If the last friend disconnected, send a full snapshot so the client stops sharing.
+    if op='update' and args->>'sync'='2' and found then
+      return '{"ack":true}'::jsonb;
+    end if;
   end if;
 
   select jsonb_build_object('name',p.nickname,'sharing',p.sharing,
@@ -163,16 +183,19 @@ begin
         'tierUnits',case when f.sharing and f.seen is not null then f.tier_units end,
         'state',visibility.state,
         'runMinutes',case when visibility.state='study' then f.run_minutes end,
-        'updatedAt',case when f.sharing then extract(epoch from f.seen) end))
+        'updatedAt',case when f.sharing then extract(epoch from f.seen) end) ||
+        case when f.sharing and f.sparse then '{"sparse":true}'::jsonb else '{}'::jsonb end)
       from meter_private.pairs link join meter_private.people f
         on f.id=case when link.a=me then link.b else link.a end
       cross join lateral (
         select case when not f.sharing then 'private'
-          when f.seen is null or f.seen<now()-interval '3 minutes' or f.study_day is distinct from today then 'offline'
+          when f.seen is null or f.study_day is distinct from today
+            or f.seen<=now()-(case when f.sparse then interval '6 minutes' else interval '3 minutes' end) then 'offline'
           when f.studying then 'study' else 'rest' end as state
       ) visibility
-      where link.a=me or link.b=me
+      where (link.a=me or link.b=me) and (requested is null or f.id=requested)
     ),'[]'::jsonb)) into result from meter_private.people p where p.id=me;
+  if requested is not null then result := result || jsonb_build_object('partial',requested); end if;
   return result;
 end;
 $meter$;

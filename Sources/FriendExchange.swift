@@ -10,7 +10,7 @@ enum InviteCode {
     }
 }
 
-// A run is measured minutes from this day, never elapsed time since the last ping.
+// A reported run must fit within the confirmed minutes for the study day.
 // Older clients publish totals only, which must not turn into a guessed run.
 private func validRun(_ run: Int?, total: Int?, studying: Bool) -> Int? {
     guard studying, let run, let total, (1...1440).contains(run), run <= total else { return nil }
@@ -41,9 +41,18 @@ struct FriendStatus: Decodable, Identifiable, Equatable {
     var runMinutes: Int? = nil
     var weekMinutes: Int? = nil
     var tierUnits: Int? = nil
+    var sparse: Bool? = nil
+
+    // This is a local display offset only. It never changes the timestamp,
+    // server snapshot, study ledger, or tier used for the next update.
+    private(set) var displayAdvance = 0
+    private enum CodingKeys: String, CodingKey {
+        case id, name, minutes, state, updatedAt, runMinutes, weekMinutes, tierUnits, sparse
+    }
+
     var studying: Bool { state == "study" }
 
-    // Both totals and last sync time are independent of the current measured run.
+    // A run can be shorter than the daily total.
     func rankStatus(showRun: Bool) -> String {
         guard studying else { return statusText }
         guard showRun, let value = validRun(runMinutes, total: minutes, studying: studying) else {
@@ -67,6 +76,11 @@ struct FriendStatus: Decodable, Identifiable, Equatable {
 
     func visible(at now: Date) -> Self {
         var result = self
+        // A second render of a display row must start from the same checkpoint.
+        let confirmed = minutes.map { $0 - displayAdvance }
+        let week = weekMinutes.map { $0 - displayAdvance }
+        let run = runMinutes.map { $0 - displayAdvance }
+        result.displayAdvance = 0
         guard ["study", "rest", "offline"].contains(state), let updatedAt else {
             result.state = "private"
             result.minutes = nil
@@ -76,8 +90,10 @@ struct FriendStatus: Decodable, Identifiable, Equatable {
             result.updatedAt = nil
             return result
         }
-        if now.timeIntervalSince(updatedAt) >= 180 { result.state = "offline" }
-        result.weekMinutes = validWeek(weekMinutes, today: minutes)
+        let age = now.timeIntervalSince(updatedAt)
+        if age >= (sparse == true ? 360 : 180) { result.state = "offline" }
+        result.minutes = confirmed
+        result.weekMinutes = validWeek(week, today: confirmed)
         // The cumulative tier survives day and week boundaries, including offline.
         result.tierUnits = sharedTier(tierUnits)
         if StudyDay.key(updatedAt) != StudyDay.key(now) {
@@ -91,7 +107,20 @@ struct FriendStatus: Decodable, Identifiable, Equatable {
             let sent = updatedAt.addingTimeInterval(shift)
             if week.map({ sent >= $0.start && sent < $0.end }) != true { result.weekMinutes = nil }
         }
-        result.runMinutes = validRun(runMinutes, total: result.minutes, studying: result.studying)
+        result.runMinutes = validRun(run, total: confirmed, studying: result.studying)
+        // Only opt-in active peers can advance locally. Freeze after one
+        // checkpoint interval and fall back to confirmed time on expiry.
+        if sparse == true, result.studying, age >= 60, let total = confirmed, (0..<1440).contains(total) {
+            let advance = min(Int(age / 60), 5, 1440 - total, 10080 - (result.weekMinutes ?? 0))
+            result.displayAdvance = advance
+            result.minutes = total + advance
+            result.weekMinutes = result.weekMinutes.map { $0 + advance }
+            if let active = result.runMinutes {
+                result.runMinutes = active + advance
+            } else if (run ?? 0) == 0 && advance > 0 {
+                result.runMinutes = advance
+            }
+        }
         return result
     }
 }
@@ -102,6 +131,7 @@ struct FriendSnapshot: Decodable {
     let code: String?
     let expiresAt: Date?
     let members: [FriendStatus]
+    var partial: String? = nil
 
     func visible(at now: Date) -> [FriendStatus] {
         members.map { $0.visible(at: now) }.sorted {

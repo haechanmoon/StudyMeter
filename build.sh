@@ -25,8 +25,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>StudyMeter</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.1.4</string>
-<key>CFBundleVersion</key><string>20104</string>
+<key>CFBundleShortVersionString</key><string>2.1.5</string>
+<key>CFBundleVersion</key><string>20105</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>연결 테스트와 입력이 없을 때 자리 확인에 사용해요. 이 Mac에서만 처리해요. 사진은 저장하지 않아요.</string>
 <key>NSScreenCaptureUsageDescription</key><string>ChatGPT 창 제목으로 공부 시간을 나누고, 분류가 어려운 앱은 현재 창의 글자를 이 Mac에서 확인해요. 화면 이미지는 저장하지 않아요.</string>

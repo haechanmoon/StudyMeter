@@ -2,9 +2,19 @@ import {PGlite} from '../build/dbtest/node_modules/@electric-sql/pglite/dist/ind
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const db = new PGlite();
-await db.exec("create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$ select current_setting('test.uid')::uuid $$; create schema realtime; create table realtime.messages(topic text, extension text); create function realtime.topic() returns text language sql as $$ select current_setting('test.topic') $$; create function realtime.send(jsonb,text,text,boolean) returns void language sql as $$ insert into realtime.messages values ($3,'broadcast') $$;");
+await db.exec("create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$ select current_setting('test.uid')::uuid $$; create schema realtime; create table realtime.messages(topic text, extension text, payload jsonb, event text, private boolean); create function realtime.topic() returns text language sql as $$ select current_setting('test.topic') $$; create function realtime.send(jsonb,text,text,boolean) returns void language sql as $$ insert into realtime.messages values ($3,'broadcast',$1,$2,$4) $$;");
 const sql=readFileSync(new URL('meter.sql',import.meta.url),'utf8');
-await db.exec(sql); await db.exec(sql);
+// Reconstruct the prior RPC from the guarded replacements, avoiding a second
+// copy of the production function. The migration validates its exact version.
+const upgrade=readFileSync(new URL('upgrade-sync.sql',import.meta.url),'utf8');
+let prior=sql.replace('alter table meter_private.people add column if not exists sparse boolean;', '');
+const tags=/\$old\$([\s\S]*?)\$old\$,\$new\$([\s\S]*?)\$new\$/g;
+for(const [,before,after] of [...upgrade.matchAll(tags)].reverse()) {
+  assert.ok(prior.includes(after));
+  prior=prior.replace(after,()=>before);
+}
+await db.exec(prior);
+const productionRpc=async ()=>(await db.query("select prosrc,proacl from pg_proc where oid='public.meter_action(text,jsonb)'::regprocedure")).rows[0];
 const [a,b,c]=[0,1,2].map(()=>crypto.randomUUID());
 for(const id of [a,b,c])await db.query('insert into auth.users values($1)',[id]);
 async function call(user,op,args={}) {
@@ -49,7 +59,14 @@ assert.equal(current.runMinutes,7);
 assert.equal(current.weekMinutes,1820);
 assert.equal(current.tierUnits,credit);
 assert.equal((await call(c,'read')).members.length,0);
-await db.exec(sql); // a repeated rollout keeps the existing pair and its snapshot
+const grants=(await productionRpc()).proacl;
+await db.exec(upgrade);
+await db.exec(upgrade);
+const migrated=await productionRpc();
+assert.deepEqual(migrated.proacl,grants);
+assert.equal(migrated.prosrc,sql.split('$meter$')[1]);
+assert.deepEqual(await friend(),current);
+await db.exec(sql); await db.exec(sql); // a repeated rollout keeps the existing pair and its snapshot
 assert.deepEqual(await friend(),current);
 for (const changes of [
   ...['0','-1','13','7.5','1e1','',null,7,true,{}].map(runMinutes=>({runMinutes})),
@@ -107,6 +124,7 @@ assert.equal((await friend()).weekMinutes,null);
 // days resets today's minutes, while only Monday 05:00 clears the week.
 const at = stamp => db.exec(sql.replace("now() at time zone 'Asia/Seoul'", "timestamp '" + stamp + "'"));
 await at('2027-01-02 18:25:00');
+await assert.rejects(()=>db.exec(upgrade),/Unexpected meter_action version/);
 await call(a,'update',{...active,day:'2027-01-02'});
 await at('2027-01-03 04:59:59');
 assert.equal((await friend()).minutes,12);
@@ -161,6 +179,58 @@ assert.equal((await call(b,'read')).members.length,0);
 for(let n=1;n<=7;n++)assert.equal((await join(c,'ZZZZZZZZ')).error,'code');
 assert.equal((await join(c,'12345678')).error,'rate');
 assert.ok((await db.query("select * from realtime.messages")).rows.every(x=>[a,b].map(id=>'meter:'+id).includes(x.topic)));
+// Scoped reads are authorized against actual pairs even when the requested
+// UUID is known to a caller. Invalid identifiers never fall back to a full list.
+const targeted=(who,peer)=>call(who,'read',{peer});
+const sparse={...active,sync:'2'};
+assert.deepEqual((await call(a,'update',sparse)).members,[]); // last friend removed
+await join(b,(await invite()).code);
+await db.query("update meter_private.people set window_start=now()-interval '11 minutes' where id=$1",[c]);
+await join(c,(await invite()).code);
+assert.equal((await call(a,'read')).members.length,2);
+for(const invalid of [null,0,'','foo',{},[b]]) assert.equal((await targeted(a,invalid)).error,'invalid');
+assert.deepEqual((await targeted(b,c)).members,[]);
+assert.deepEqual((await targeted(a,a)).members,[]);
+assert.deepEqual((await targeted(a,b)).members.map(m=>m.id),[b]);
+assert.equal((await targeted(a,b)).partial,b);
+const messages=async()=>(await db.query('select * from realtime.messages')).rows;
+await db.exec('delete from realtime.messages');
+assert.equal((await call(a,'share',sparse)).members.length,2);
+assert.deepEqual(await call(a,'update',sparse),{ack:true});
+const sent=await messages();
+assert.equal(sent.length,4);
+for(const id of [b,c]) {
+  const scoped=await targeted(id,a);
+  assert.deepEqual(scoped.members,(await call(id,'read')).members);
+  assert.equal(scoped.partial,a);
+  assert.equal(scoped.members[0].sparse,true);
+  const toFriend=sent.filter(m=>m.topic==='meter:'+id);
+  assert.equal(toFriend.length,2);
+  for(const m of toFriend) assert.deepEqual(m,{topic:'meter:'+id,extension:'broadcast',payload:{peer:a},event:'changed',private:true});
+}
+await db.query("update meter_private.people set seen=now()-interval '310 seconds' where id=$1",[a]);
+assert.equal((await friend()).state,'study');
+await db.query("update meter_private.people set seen=now()-interval '360 seconds' where id=$1",[a]);
+assert.equal((await friend()).state,'offline');
+assert.equal((await call(a,'update',active)).members.length,2);
+assert.equal((await friend()).sparse,undefined);
+await db.query("update meter_private.people set seen=now()-interval '180 seconds' where id=$1",[a]);
+assert.equal((await friend()).state,'offline');
+await call(a,'update',sparse);
+await db.exec('delete from realtime.messages');
+await call(a,'hide');
+assert.equal((await friend()).sparse,undefined);
+assert.equal((await db.query("select sparse from meter_private.people where id=$1",[a])).rows[0].sparse,null);
+assert.equal((await call(a,'update',sparse)).error,'disabled');
+await call(a,'rename',{name:'Alpha Again'});
+await call(a,'remove',{id:c});
+assert.deepEqual((await targeted(c,a)).members,[]);
+assert.deepEqual((await targeted(a,c)).members,[]);
+await call(a,'forget');
+assert.deepEqual((await targeted(b,a)).members,[]);
+assert.equal((await messages()).length,6);
+for(const m of await messages()) assert.deepEqual(m.payload,{});
+console.log('PASS Guarded sync upgrade, scoped peer authorization, minimal private events, sparse expiry, compact acknowledgements, legacy fallback');
 await db.exec('set role anon');
 await assert.rejects(()=>db.query("select public.meter_action('read')"));
 await db.exec('set role authenticated');

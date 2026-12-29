@@ -41,6 +41,7 @@ check("No open window fails closed", ChromeSensor.resolve { _ in nil } == .unava
 testSiteRules()
 testStudyOCR()
 testFriendExchange()
+testSparseFriends()
 testWeeklyExchange()
 func chrome(_ host: String?) -> Category {
     Classifier.chrome(host, sites: .standard).0

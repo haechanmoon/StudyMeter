@@ -197,7 +197,7 @@ actor MeterNetwork {
 
     /// Only the authenticated device receives invalidations. Always re-read
     /// the authorized server snapshot, never treat socket data as a friend.
-    func listen(_ changed: @escaping @Sendable () -> Void) async {
+    func listen(_ changed: @escaping @Sendable (String?) -> Void) async {
         guard let config, sessionExists, listener == nil else { return }
         listener = Task { [weak self] in
             var delay = 2
@@ -221,7 +221,7 @@ actor MeterNetwork {
         socket = nil
     }
 
-    private func subscribe(_ config: Configuration, changed: @escaping @Sendable () -> Void) async throws {
+    private func subscribe(_ config: Configuration, changed: @escaping @Sendable (String?) -> Void) async throws {
         let identity = try await account(config)
         try Task.checkCancellation()
         var endpoint = URLComponents()
@@ -267,12 +267,16 @@ actor MeterNetwork {
                 case "phx_reply" where ref == "1":
                     guard payload["status"] as? String == "ok" else { throw Problem.unavailable }
                     joined = true
-                    changed()
+                    changed(nil) // Reconcile any missed events after (re)joining.
                 case "broadcast" where joined && payload["event"] as? String == "changed":
                     #if METER_TEST
                     broadcasts += 1
                     #endif
-                    changed()
+                    // Never trust a socket payload as a profile. Use only its
+                    // ID to request a fresh, authorized row from the RPC.
+                    let body = payload["payload"] as? [String: Any]
+                    let id = (body?["peer"] as? String).flatMap(UUID.init(uuidString:))
+                    changed(id?.uuidString.lowercased())
                 case "phx_error", "phx_close":
                     throw Problem.unavailable
                 case "system" where payload["status"] as? String == "error":

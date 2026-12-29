@@ -651,6 +651,7 @@ final class AppModel: NSObject, ObservableObject {
     // MARK: 보기와 고치기
 
     private var lastShareAt = Date.distantPast
+    private var lastSharedStudyState = false
     private var delayedShare: Task<Void, Never>?
     private func shareLatest() {
         delayedShare?.cancel()
@@ -659,13 +660,16 @@ final class AppModel: NSObject, ObservableObject {
         guard historyReady else { return }
         guard let metrics = history.days[key] else { friends.suspendUpdates(); return }
         lastShareAt = Date()
+        lastSharedStudyState = (studyingUntil ?? .distantPast) > lastShareAt
         friends.update(day:key,minutes:metrics.study,studyingUntil:studyingUntil,runMinutes:sharedRun,
                        weekMinutes:history.weekTotal(through:key), tierUnits:tierToShare)
     }
     private func scheduleShare(runMinutes: Int?) {
         sharedRun = runMinutes
         let wait = 10 + lastShareAt.timeIntervalSinceNow
-        guard running, suspended.isEmpty, wait > 0, wait <= 10 else { shareLatest(); return }
+        let studying = (studyingUntil ?? .distantPast) > Date()
+        guard running, suspended.isEmpty, studying == lastSharedStudyState,
+              wait > 0, wait <= 10 else { shareLatest(); return }
         guard delayedShare == nil else { return }
         delayedShare = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(wait)) } catch { return }

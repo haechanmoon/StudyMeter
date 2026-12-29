@@ -7,7 +7,7 @@ import UserNotifications
     static let configured = true
     static var failHiding = false
     static var log = [(op:String,fields:[String:String])]()
-    static var notification: (@Sendable () -> Void)?
+    static var notification: (@Sendable (String?) -> Void)?
     static var sharing = false
     static var fixture: [[String:Any]]?
     static var newFriend = false
@@ -33,15 +33,61 @@ import UserNotifications
         if op == "remove" { Self.fixture?.removeAll { $0["id"] as? String == fields["id"] } }
         if let fixture = Self.fixture { members = fixture }
         var row: [String:Any] = ["name":"하늘","sharing":Self.sharing,"members":members]
+        if op == "update", fields["sync"] == "2", !members.isEmpty {
+            return Data(#"{"ack":true}"#.utf8)
+        }
+        if let id = fields["peer"] {
+            row["partial"] = id
+            row["members"] = members.filter { $0["id"] as? String == id }
+        }
         if op == "invite" { row["code"]="ABCD1234"; row["expiresAt"]=Date().addingTimeInterval(600).timeIntervalSince1970 }
         return try JSONSerialization.data(withJSONObject:row)
     }
-    func listen(_ changed: @escaping @Sendable () -> Void) async { Self.notification = changed }
+    func listen(_ changed: @escaping @Sendable (String?) -> Void) async { Self.notification = changed }
     func close() async { Self.notification = nil }
 }
 
 @main struct SyncChecks {
+    static func checkCadence() {
+        func active(_ minute: Int, day: String = "2026-12-29") -> SharedTime {
+            SharedTime(day: day, minutes: minute, studying: true, runMinutes: minute,
+                       weekMinutes: 140 + minute, tierUnits: minute * 60_000)
+        }
+        let stop = SharedTime(day: "2026-12-29", minutes: 60, studying: false)
+        func due(_ val: SharedTime, _ old: SharedTime, _ time: Double, legacy: Bool = false) -> Bool {
+            FriendSync.shouldPublish(val, after: old, elapsed: time, legacyOnline: legacy)
+        }
+        precondition(!due(active(5), active(0), 299))
+        precondition(due(active(5), active(0), 300))
+        precondition(due(active(2), active(0), 120, legacy: true))
+        precondition(!due(active(2), active(0), 120))
+        precondition(due(active(60), stop, 1) && due(stop, active(60), 1))
+        precondition(due(active(0, day: "2026-12-30"), active(60), 1))
+        precondition(due(active(12), active(30), 1))
+        precondition(!due(stop, stop, 86_400, legacy: true))
+        precondition(due(SharedTime(day: stop.day, minutes: 59, studying: false), stop, 1))
+        // One full day at 10s ticks, including eight sessions and sixteen hours at rest.
+        var last: SharedTime?
+        var sent = 0, count = 0
+        for tick in stride(from: 0, to: 86400, by: 10) {
+            let slot = tick / 5400, second = tick % 5400
+            let minute = min(8, slot) * 60 + (slot < 8 ? min(60, second / 60) : 0)
+            let study = slot < 8 && second < 3600
+            let value = SharedTime(day: stop.day, minutes: minute, studying: study,
+                                   runMinutes: second / 60, weekMinutes: 600 + minute,
+                                   tierUnits: 60_000 * minute)
+            if FriendSync.shouldPublish(value, after: last, elapsed: Double(tick - sent), legacyOnline: false) {
+                count += 1
+                sent = tick
+                last = value
+            }
+        }
+        precondition(count == 104)
+        print("PASS 24-hour simulation: 8 one-hour sessions, 104 publications, no idle repeats")
+    }
+
     @MainActor static func main() async throws {
+        checkCadence()
         let domain = "test." + UUID().uuidString
         let defaults = UserDefaults(suiteName:domain)!
         defer { defaults.removePersistentDomain(forName:domain) }
@@ -68,37 +114,35 @@ import UserNotifications
         precondition(!MeterNetwork.log.contains { $0.fields["minutes"] != nil || $0.fields["runMinutes"] != nil ||
                      $0.fields["weekMinutes"] != nil || $0.fields["tierUnits"] != nil })
         MeterNetwork.newFriend = true
-        MeterNetwork.notification?()
+        MeterNetwork.notification?(nil)
         try await wait()
         precondition(f.members.first?.studying == true && f.members.first?.minutes == 70 && f.code == nil)
         precondition(f.members.first?.runMinutes == 13 && f.members.first?.weekMinutes == 670)
         precondition(f.sharing && MeterNetwork.log.last?.op == "share")
         precondition(f.members.first?.tierUnits == nil) // Legacy peer.
-        precondition(MeterNetwork.publications == [["day":day,"minutes":"53","studying":"true","runMinutes":"23",
+        precondition(MeterNetwork.publications == [["sync":"2","day":day,"minutes":"53","studying":"true","runMinutes":"23",
                      "weekMinutes":"453","tierUnits":String(credit)]])
         let afterShare = MeterNetwork.log.count
         f.update(day:day,minutes:53,studyingUntil:activeUntil,runMinutes:23,weekMinutes:453,tierUnits:credit+1)
         try await wait()
         precondition(MeterNetwork.log.count == afterShare)
-        // A past-day correction changes only the weekly total. Publish once,
-        // without an extra read on any of the identical timer updates.
-        for _ in 0..<3 {
-            f.update(day:day,minutes:53,studyingUntil:activeUntil,runMinutes:23,weekMinutes:440,tierUnits:credit)
+        // Interleaved run, weekly, tier and daily increments stay local until the next checkpoint.
+        for i in 1...4 {
+            f.update(day:day,minutes:53+i,studyingUntil:activeUntil,runMinutes:23+i,
+                     weekMinutes:453+i,tierUnits:credit+i*360_000)
             try await wait()
         }
-        precondition(MeterNetwork.log.count == afterShare + 1 && MeterNetwork.log.last?.fields["weekMinutes"] == "440")
-        f.update(day:day,minutes:54,studyingUntil:activeUntil,runMinutes:24,weekMinutes:441,tierUnits:credit+350_000)
+        precondition(MeterNetwork.log.count == afterShare)
+        f.update(day:day,minutes:57,studyingUntil:.distantPast,runMinutes:27,
+                 weekMinutes:457,tierUnits:credit+4*360_000)
         try await wait()
-        precondition(MeterNetwork.log.count == afterShare + 2 && MeterNetwork.log.last?.fields["runMinutes"] == "24"
-                     && MeterNetwork.log.last?.fields["weekMinutes"] == "441")
-        // Historical corrections can affect tier only. One update with whole points, no loop.
-        f.update(day:day,minutes:54,studyingUntil:activeUntil,runMinutes:24,weekMinutes:441,tierUnits:credit+365_000)
+        precondition(MeterNetwork.log.last?.fields == ["day":day,"minutes":"57","studying":"false",
+                     "weekMinutes":"457","tierUnits":String(credit+4*360_000),"sync":"2"])
+        precondition(f.members.count == 1 && f.sharing)
+        // A correction while stopped still publishes without starting an idle loop.
+        f.update(day:day,minutes:54,studyingUntil:nil)
         try await wait()
-        precondition(MeterNetwork.log.count == afterShare + 3 &&
-                     MeterNetwork.log.last?.fields["tierUnits"] == String(credit+360_000))
-        f.update(day:day,minutes:54,studyingUntil:.distantPast,runMinutes:24)
-        try await wait()
-        precondition(MeterNetwork.log.last?.fields == ["day":day,"minutes":"54","studying":"false"])
+        precondition(MeterNetwork.log.count == afterShare+2 && MeterNetwork.log.last?.fields["minutes"] == "54")
         let afterExpiry = MeterNetwork.log.count
         f.update(day:day,minutes:54,studyingUntil:nil)
         try await wait()
@@ -139,7 +183,7 @@ import UserNotifications
         joiner.join("하늘", code:"cdef-1234")
         try await wait()
         precondition(joiner.members.count == 2 && joiner.sharing && MeterNetwork.log.last?.op == "share")
-        precondition(MeterNetwork.publications == [["day":day,"minutes":"37","studying":"true","runMinutes":"7"]])
+        precondition(MeterNetwork.publications == [["sync":"2","day":day,"minutes":"37","studying":"true","runMinutes":"7"]])
         print("PASS Offline startup, invite and revoke, incoming and outgoing links, legacy privacy, invalid codes, daily and weekly totals, run expiry, deduplication, in-flight removal and deferred hide on launch")
         // Build only. No authorization dialog or real notifications during tests.
         let first = MacStudyBanners.testRequest()
@@ -306,6 +350,29 @@ import UserNotifications
     }
     precondition(sink.delivered == ["a:지우"])
     precondition(MeterNetwork.log.count == 7 && MeterNetwork.log.allSatisfy { $0.op == "read" })
+    friends.refreshIfStale()
+    try await Task.sleep(for:.milliseconds(40))
+    precondition(MeterNetwork.log.count == 7)
+    // The unrequested row must not change. A partial read cannot withdraw consent
+    // or wipe another friend's notification settings, including during reconnect.
+    MeterNetwork.fixture?[0]["minutes"] = 44
+    MeterNetwork.fixture?[1]["minutes"] = 61
+    MeterNetwork.notification?("b")
+    try await Task.sleep(for:.milliseconds(60))
+    precondition(MeterNetwork.log.last?.fields == ["peer":"b"])
+    precondition(friends.members.count == 4 && friends.alerts.enabled == ["a"])
+    precondition(friends.members.first { $0.id == "a" }?.minutes == 30)
+    precondition(friends.members.first { $0.id == "b" }?.minutes == 61)
+    MeterNetwork.notification?(nil)
+    try await Task.sleep(for:.milliseconds(60))
+    precondition(MeterNetwork.log.last?.fields == [:])
+    precondition(friends.members.first { $0.id == "a" }?.minutes == 44)
+    MeterNetwork.fixture?.removeAll { $0["id"] as? String == "b" }
+    MeterNetwork.notification?("b")
+    try await Task.sleep(for:.milliseconds(60))
+    precondition(!friends.members.contains { $0.id == "b" } && friends.alerts.enabled == ["a"])
+    precondition(MeterNetwork.log.suffix(2).map { $0.fields } == [["peer":"b"],[:]])
+    print("PASS Targeted peer read, unrelated rows and opt-ins preserved, membership reconciliation")
     friends.remove("a")
     try await Task.sleep(for:.milliseconds(40))
     precondition(!friends.members.contains { $0.id == "a" } && friends.alerts.enabled.isEmpty)

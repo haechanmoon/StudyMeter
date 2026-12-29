@@ -14,11 +14,13 @@ private struct Snapshot: Decodable {
         let minutes: Int?
         let runMinutes: Int?
         let state: String
+        let sparse: Bool?
     }
     let name: String
     let sharing: Bool
     let code: String?
     let members: [Member]
+    let partial: String?
 
     func onlyFriend(_ name: String, state: String, minutes: Int?, runMinutes: Int? = nil) throws -> Member {
         guard members.count == 1, let friend = members.first, !friend.id.isEmpty,
@@ -32,7 +34,8 @@ private struct Snapshot: Decodable {
 
 private actor Notifications {
     private(set) var count = 0
-    func increment() { count += 1 }
+    private(set) var lastPeer: String?
+    func increment(_ peer: String?) { count += 1; lastPeer = peer }
 
     // Only inspect local callback counts. Reading the database in this loop
     // would hide failures of the private Realtime channel.
@@ -90,7 +93,7 @@ private actor Notifications {
         print("✓ 두 계정 연결과 양쪽 기본 비공개 상태 확인")
 
         let notices = Notifications()
-        await alpha.listen { Task { await notices.increment() } }
+        await alpha.listen { id in Task { await notices.increment(id) } }
         try await notices.awaitChange(on: alpha)
         print("✓ ALPHA 비공개 채널 연결")
 
@@ -107,6 +110,26 @@ private actor Notifications {
             _ = try seen.onlyFriend("BETA", state: state, minutes: sharing ? 12 : nil,
                                     runMinutes: state == "study" ? 7 : nil)
             print("✓ 실시간 알림과 친구 화면 응답 확인 (\(state))")
+        }
+
+        for (op, active, minutes) in [("share", true, 12), ("update", true, 17), ("update", false, 18)] {
+            let baseline = (await notices.count, await alpha.broadcasts)
+            let fields = ["sync": "2", "day": day(), "minutes": String(minutes), "studying": String(active),
+                          "runMinutes": active ? String(minutes-11) : "0", "weekMinutes": String(300+minutes)]
+            let data = try await rpc(beta, op, fields)
+            if op == "update" {
+                guard let ack = try? JSONDecoder().decode([String:Bool].self, from: data), ack == ["ack":true] else {
+                    throw Failure("시간 갱신 응답이 예상과 달라요.")
+                }
+            }
+            try await notices.awaitChange(on: alpha, since: baseline)
+            guard await notices.lastPeer == friend.id else { throw Failure("변경된 친구가 확인되지 않아요.") }
+            let read = try await rpc(alpha, "read", ["peer":friend.id])
+            let list = try JSONDecoder().decode(Snapshot.self, from: read)
+            let entry = try list.onlyFriend("BETA", state:active ? "study" : "rest", minutes:minutes,
+                                            runMinutes: active ? minutes-11 : nil)
+            guard entry.sparse == true, list.partial == friend.id else { throw Failure("친구별 조회 실패") }
+            print("✓ 친구 한 명 갱신, 공부 중 \(active), \(minutes)분, 갱신 응답 \(data.count)B, 조회 응답 \(read.count)B")
         }
 
         await alpha.close()

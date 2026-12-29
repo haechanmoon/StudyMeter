@@ -168,7 +168,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.followToday()
             model.refreshPermissions()
-            model.friends.refresh()
+            model.friends.refreshIfStale()
         }
     }
 

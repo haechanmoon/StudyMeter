@@ -90,3 +90,62 @@ func testFriendExchange() {
     }
     check("Reject expired code", (try? FriendSnapshot.decode(Data(#"{"error":"code"}"#.utf8))) == nil)
 }
+
+func testSparseFriends() {
+    let dates = ISO8601DateFormatter()
+    let time = dates.date(from:"2026-12-28T14:30:00+09:00")!
+    let payload = """
+    {"name":"나","sharing":true,"partial":"b","members":[
+      {"id":"b","name":"친구","minutes":130,"weekMinutes":504,"runMinutes":7,
+       "updatedAt":\(time.timeIntervalSince1970),"state":"study","sparse":true,"tierUnits":360000}
+    ]}
+    """
+    guard let snapshot = try? FriendSnapshot.decode(Data(payload.utf8)), let active = snapshot.members.first else {
+        check("Decode sparse snapshot",false)
+        return
+    }
+    func at(_ seconds: Double) -> Date { time.addingTimeInterval(seconds) }
+    check("Decode targeted sparse member", snapshot.partial == "b" && active.sparse == true)
+    check("No forward projection for clock skew or partial minutes", active.visible(at:at(-10)) == active &&
+          active.visible(at:at(59.99)) == active)
+    let two = active.visible(at:at(120))
+    check("Render daily, weekly and run from one checkpoint", two.minutes == 132 && two.weekMinutes == 506 &&
+          two.runMinutes == 9 && two.updatedAt == time && two.tierUnits == 360_000 && active.minutes == 130)
+    check("Repeated renders never advance twice", two.visible(at:at(120)) == two &&
+          two.visible(at:at(240)) == active.visible(at:at(240)))
+    let end = two.visible(at:at(359))
+    check("Five minute cap while waiting for the next checkpoint", end.studying && end.minutes == 135 &&
+          end.weekMinutes == 509 && end.runMinutes == 12 && end.tierUnits == 360_000)
+    let stale = end.visible(at:at(360))
+    check("Recover confirmed totals after six minutes without a report", stale.state == "offline" &&
+          stale.minutes == 130 && stale.weekMinutes == 504 && stale.runMinutes == nil)
+    var peer = active
+    peer.runMinutes = nil
+    peer.weekMinutes = nil
+    peer.minutes = 0
+    check("New runs start locally at zero and never invent a week", peer.visible(at:time).runMinutes == nil &&
+          peer.visible(at:at(60)).runMinutes == 1 && peer.visible(at:at(60)).weekMinutes == nil)
+    peer.sparse = false
+    check("Legacy sessions keep the old expiry and no projection", peer.visible(at:at(120)) == peer &&
+          peer.visible(at:at(180)).state == "offline")
+    for state in ["rest","offline","private"] {
+        peer = active
+        peer.state = state
+        let seen = peer.visible(at:at(120))
+        check("Never project a \(state) peer", seen.runMinutes == nil && seen.minutes == (state == "private" ? nil : 130) &&
+              seen.weekMinutes == (state == "private" ? nil : 504))
+    }
+    peer = active
+    peer.minutes = 1439
+    peer.weekMinutes = 10079
+    let limit = peer.visible(at:at(300))
+    check("Projection respects day and week limits", limit.minutes == 1440 && limit.weekMinutes == 10080)
+    for (day, expected) in [("2026-12-29",504), ("2027-01-04",nil)] {
+        let boundary = dates.date(from:day + "T05:00:00+09:00")!
+        peer = active
+        peer.updatedAt = boundary.addingTimeInterval(-120)
+        let row = peer.visible(at:boundary.addingTimeInterval(-1)).visible(at:boundary)
+        check("No projection across 05:00 on \(day)", row.state == "offline" && row.minutes == 0 &&
+              row.runMinutes == nil && row.weekMinutes == expected)
+    }
+}
