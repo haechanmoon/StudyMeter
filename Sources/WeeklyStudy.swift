@@ -108,6 +108,24 @@ struct StudyPatterns {
         return shorter.start - reached.start
     }
 
+    /// Show progress towards a comparison without encouraging shorter study days.
+    var pendingStartMessage: String? {
+        guard todayPreview == nil, startDifference == nil else { return nil }
+        let longDays = reached?.count ?? 0
+        let shortDays = shorter?.count ?? 0
+        if shortDays >= 2 {
+            return longDays == 1
+                ? "8시간 이상 공부한 날이 하루 더 필요해요."
+                : "8시간 이상 공부한 날이 이틀 필요해요."
+        }
+        if longDays >= 2 {
+            return shortDays == 0
+                ? "공부한 \(longDays)일 모두 8시간을 채웠어요."
+                : "8시간 미만으로 공부한 날은 하루예요."
+        }
+        return "공부 기록이 더 쌓이면 비교할 수 있어요."
+    }
+
     init(history: StudyHistory, weekEnd: String, today: String) {
         let last = min(weekEnd, StudyDay.move(today, by: -1))
         let first = StudyDay.move(last, by: -27)

@@ -292,6 +292,7 @@ private struct PatternSummary: View {
     let compact: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered: Int?
+    private let comparisonHelp = "8시간 이상 공부한 날과 8시간 미만 공부한 날이 각각 이틀 이상이면 평균 시작 시각을 비교해요."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -309,8 +310,10 @@ private struct PatternSummary: View {
                 .font(.system(size: compact ? 12 : 14))
                 .lineSpacing(compact ? 2 : 4)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: compact ? 32 : 42, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: compact ? 32 : 42, alignment: .leading)
                 .padding(.vertical, compact ? 11 : 18)
+                .contentShape(Rectangle())
+                .help(comparisonHelp)
             VStack(spacing: 0) {
                 HStack {
                     Text("하루 공부 시간")
@@ -318,6 +321,8 @@ private struct PatternSummary: View {
                     Text("평균 시작 시각")
                 }.font(.system(size: compact ? 11 : 12, weight: .medium))
                     .foregroundStyle(Color.secondaryInk).frame(height: compact ? 26 : 32)
+                    .contentShape(Rectangle())
+                    .help(comparisonHelp)
                     .accessibilityHidden(true)
                 startRow("8시간 이상", pattern.reached, accent: true)
                 startRow("8시간 미만", pattern.shorter, accent: false)
@@ -368,20 +373,14 @@ private struct PatternSummary: View {
             Text("오늘은 \(first.start)에 공부를 시작했어요.")
         } else if let delta = pattern.startDifference {
             if delta == 0 {
-                Text("8시간 이상 공부한 날과 미만인 날의 평균 시작 시각이 같아요.")
+                Text("두 그룹의 평균 시작 시각이 같아요.")
             } else {
                 let difference = Summary.durationText(abs(delta)) + (delta > 0 ? " 일찍" : " 늦게")
                 let emphasis = Text(difference).fontWeight(.semibold).foregroundColor(Color.sideAccent)
                 Text("8시간을 채운 날에는 다른 날보다\n평균 \(emphasis) 공부를 시작했어요.")
             }
-        } else if pattern.overall == nil {
-            Text("공부 기록이 쌓이면 시작 시각을 비교할 수 있어요.")
-        } else if let met = pattern.reached, pattern.shorter == nil {
-            Text(met.count == 1 ? "하루에 8시간 이상 공부했어요." : "공부한 \(met.count)일 모두 8시간을 채웠어요.")
-        } else if pattern.reached == nil {
-            Text("아직 8시간을 채운 날이 없어요.")
-        } else {
-            Text("8시간 이상 공부한 날과 미만인 날이 각각 이틀 이상이면 시작 시각을 비교해요.")
+        } else if let message = pattern.pendingStartMessage {
+            Text(message)
         }
     }
 

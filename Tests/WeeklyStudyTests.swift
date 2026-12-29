@@ -43,6 +43,8 @@ func testWeeklyStudy() {
           empty.reached == nil && empty.shorter == nil)
     let prior = StudyPatterns(history: history, weekEnd: "2026-12-06", today: "2026-12-07")
     check("An earlier week never previews today's study", prior.todayPreview == nil)
+    check("First-day preview takes precedence over the pending message",
+          empty.pendingStartMessage == nil && prior.pendingStartMessage == "공부 기록이 더 쌓이면 비교할 수 있어요.")
     history.days["2026-12-06"] = met
     let sunday = patterns()
     check("A single Sunday shows averages and peak without a comparison",
@@ -53,6 +55,8 @@ func testWeeklyStudy() {
     let partial = patterns()
     check("Overall average weights days equally, comparison waits for both groups",
           partial.overall?.clock == "09:00" && partial.shorter?.count == 1 && partial.startDifference == nil)
+    check("A single short day is described without suggesting less study",
+          partial.pendingStartMessage == "8시간 미만으로 공부한 날은 하루예요.")
     history.days["2026-12-03"] = short
     let result = patterns()
     check("Both ends of the 28-day range count, peak uses study time across all days",
@@ -62,6 +66,22 @@ func testWeeklyStudy() {
     check("First start, noon and 18:00 means", result.reached?.clock == "08:00" &&
           result.reached?.noon == 240 && result.shorter?.noon == 60 && result.shorter?.evening == 120 &&
           result.startDifference == 180)
+    func message(_ days: [DayMetrics]) -> String? {
+        var sample = StudyHistory()
+        for (index, metrics) in days.enumerated() {
+            sample.days[StudyDay.move(day, by: index)] = metrics
+        }
+        return StudyPatterns(history: sample, weekEnd: "2026-12-06", today: "2026-12-07").pendingStartMessage
+    }
+    check("One full day with two shorter days needs one more full day",
+          message([short, met, short]) == "8시간 이상 공부한 날이 하루 더 필요해요.")
+    check("Two shorter days without a full day need two full days",
+          message([short, short]) == "8시간 이상 공부한 날이 이틀 필요해요.")
+    check("Neither group is ready", message([short, met]) == "공부 기록이 더 쌓이면 비교할 수 있어요.")
+    check("Consistently reaching the goal does not ask for a short day",
+          message([met, met]) == "공부한 2일 모두 8시간을 채웠어요.")
+    check("Ready and tied comparisons suppress the pending message",
+          result.pendingStartMessage == nil && message([met, met, period(8, 60), period(8, 60)]) == nil)
     let midnight = StudyPatterns.Average([period(23, 50),period(1, 60)])
     check("After-midnight start and cutoff averages", midnight?.clock == "00:00" && midnight?.evening == 0)
     let past = StudyPatterns(history: history, weekEnd: "2026-11-29", today: "2026-12-07")
