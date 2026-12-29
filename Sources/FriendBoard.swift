@@ -5,57 +5,101 @@ struct FriendBoard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var friends: Friends
     let compact: Bool
-    var settings: (() -> Void)? = nil
+    var settings: ((RoomPage) -> Void)? = nil
+    @State private var menuRoomID: String?
+    @State private var showingRooms = false
+    @State private var hoveringRoom = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var popup: Bool { settings == nil }
     private var padding: CGFloat { popup ? 0 : (compact ? 8 : 13) }
     private var gutter: CGFloat { compact ? 8 : 7 }
     private var rowHeight: CGFloat { compact ? 46 : 52 }
-    private var ranks: [StudyRank] {
-        StudyRank.list(model.rankPeriod, me:model.rankingSelf, friends:friends.members)
+    // The menu bar always counts unique peers. Its local room filter
+    // must never change the room selected in the main window.
+    private var current: StudyRoom? {
+        popup ? friends.rooms.first { $0.id == menuRoomID } : friends.selectedRoom
+    }
+
+    private var heading: some View {
+        let name = current?.name ?? "전체 멤버"
+        return Button { showingRooms.toggle() } label: {
+            HStack(spacing:5) {
+                Text(name).lineLimit(1).truncationMode(.tail)
+                    .font(.system(size:compact ? 12.5:13, weight:.semibold))
+                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
+                    .rotationEffect(.degrees(showingRooms ? 180 : 0))
+            }
+            .foregroundStyle(showingRooms || hoveringRoom ? Color.sideText : .sideMuted)
+            .padding(6)
+            .background(Color.sideSelected.opacity(hoveringRoom || showingRooms ? 0.82:0), in:RoundedRectangle(cornerRadius:7))
+            .padding(.leading,-6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(popup ? "스터디방별 순위 보기" : "방 전환, 만들기 또는 코드로 참여")
+        .accessibilityLabel("스터디방 전환, " + name)
+        .onHover { hoveringRoom = $0 }
+        .popover(isPresented:$showingRooms, arrowEdge:.bottom) {
+            RoomPicker(friends:friends, selected:current, popup:popup, select:{ room in
+                showingRooms = false
+                if popup { menuRoomID = room?.id }
+                else if let room { friends.selectRoom(room.id) }
+            }, open:{ page in
+                showingRooms = false
+                settings?(page)
+            })
+        }
     }
 
     var body: some View {
-        let rows = ranks
-        if rows.isEmpty {
+        let rows = StudyRank.list(model.rankPeriod, me:model.rankingSelf, friends:friends.members(in:current))
+        if friends.rooms.isEmpty {
             if let settings {
-                Button(action:settings) {
-                    SidebarLabel(title:"친구 추가",icon:"person.badge.plus",compact:compact,secondary:true)
-                }.buttonStyle(.plain).help("초대 코드로 친구 연결")
-                if let message = friends.message {
-                    Text(message).font(.callout).foregroundStyle(Color.sideMuted)
-                        .padding(.horizontal,padding + gutter)
-                }
+                VStack(alignment:.leading,spacing:2) {
+                    Text("스터디방")
+                        .font(.system(size:compact ? 12.5:13,weight:.semibold)).foregroundStyle(Color.sideMuted)
+                        .padding(.leading,9).frame(height:29)
+                    RoomOption(title:"방 만들기",icon:"plus") { settings(.create) }
+                    RoomOption(title:"초대 코드로 참여",icon:"arrow.right.circle") { settings(.join) }
+                    if let message = friends.message {
+                        Text(message).font(.callout).foregroundStyle(Color.sideMuted).padding(.horizontal,9)
+                    }
+                }.padding(.horizontal,padding)
             }
         } else {
             if popup { Divider() }
             VStack(alignment:.leading,spacing:0) {
                 HStack(spacing:0) {
-                    Text(popup ? "친구의 공부" : "친구")
-                        .font(.system(size:compact ? 12.5 : 13,weight:.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
+                    heading
+                    Spacer(minLength:6)
                     if popup {
-                        RankSwitch(period:$model.rankPeriod).frame(width:142)
-                    } else if let settings {
-                        Button(action:settings) {
+                        RankSwitch(period:$model.rankPeriod).frame(width:142).fixedSize(horizontal:true,vertical:false)
+                    } else if let settings, let room = current, room.owner == friends.me || room.allowInvites {
+                        Button { settings(.invite(room.id)) } label: {
                             AddFriendSymbol()
                                 .frame(width:16, height:16)
                                 .frame(width:28,height:28).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).padding(.trailing,-5)
-                        .accessibilityLabel("친구 추가").help("초대 코드로 친구 연결")
+                        .accessibilityLabel("멤버 초대").help("초대 코드 보기")
                     }
                 }
                 .foregroundStyle(Color.sideMuted)
                 .padding(.horizontal,popup ? 0 : gutter)
                 .frame(height:popup || compact ? 28 : 31)
 
-                if !popup {
+                if !popup && !rows.isEmpty {
                     RankSwitch(period:$model.rankPeriod)
                         .padding(.horizontal,gutter)
                         .padding(.top,compact ? 2 : 5)
+                }
+                if rows.isEmpty {
+                    if let room = current, let settings, room.owner == friends.me || room.allowInvites {
+                        RoomOption(title:"초대 코드 보기", icon:"link") { settings(.invite(room.id)) }
+                    } else {
+                        Text("아직 다른 멤버가 없어요.").font(.callout).foregroundStyle(Color.sideMuted)
+                            .frame(height:30)
+                    }
                 }
 
                 ScrollView {
@@ -75,7 +119,7 @@ struct FriendBoard: View {
                     .animation(reduceMotion ? nil : .smooth(duration:0.32),value:rows.map(\.id))
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height:popup ? CGFloat(min(rows.count,5))*rowHeight : nil)
+                .frame(height:popup || rows.isEmpty ? CGFloat(min(rows.count,5))*rowHeight : nil)
                 // Resolve the row's anchor outside the scroller so the detail can extend
                 // past the narrow rail without shifting or clipping adjacent ranks.
                 .overlayPreferenceValue(FriendPeek.self) { peek in

@@ -46,9 +46,9 @@ extension Category {
 }
 
 enum Panel: Identifiable {
-    case sites(String), options, friends, screenGuide
+    case sites(String), options, screenGuide
     var id: Int {
-        switch self { case .sites: return 0; case .options: return 1; case .friends: return 2; case .screenGuide: return 3 }
+        switch self { case .sites: return 0; case .options: return 1; case .screenGuide: return 3 }
     }
 }
 
@@ -70,6 +70,7 @@ struct ContentView: View {
     }
     @ObservedObject var model: AppModel
     @State private var panel: Panel?
+    @State private var roomPage: RoomPage?
     @State private var sidebarVisible = true
     @StateObject private var tierPanel = TierPresentation()
     @State private var expanded: Bool
@@ -150,11 +151,11 @@ struct ContentView: View {
         .onChange(of: model.celebration) { tierPanel.show(.closed) }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 820, minHeight: 540)
+        .sheet(item: $roomPage) { RoomSheet(friends: model.friends, page: $0) }
         .sheet(item: $panel) { destination in
             switch destination {
             case .sites(let suggested): SiteEditor(model: model, suggested: suggested)
             case .options: MeterSettings(model: model)
-            case .friends: FriendSettings(friends: model.friends)
             case .screenGuide:
                 ScreenAccessGuide(model: model)
                     .onDisappear { model.dismissScreenGuide() }
@@ -348,7 +349,7 @@ struct ContentView: View {
                     page = .weekly
                 }
             }
-            FriendBoard(model:model, friends:model.friends, compact:compact) { panel = .friends }
+            FriendBoard(model:model, friends:model.friends, compact:compact) { roomPage = $0 }
                 .frame(maxHeight: .infinity, alignment: .topLeading)
                 .padding(.top, compact ? 10 : 15)
             HStack(spacing: 1) {

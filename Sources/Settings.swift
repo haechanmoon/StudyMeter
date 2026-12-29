@@ -196,6 +196,7 @@ struct MeterSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editSites = false
     @State private var showScreenHelp = false
+    @State private var showRooms = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -208,6 +209,12 @@ struct MeterSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Toggle("로그인할 때 앱 열기", isOn: Binding(get: { model.opensAtLogin }, set: model.setOpensAtLogin))
+                    Divider()
+                    HStack {
+                        Label("스터디방", systemImage: "person.2").font(.headline)
+                        Spacer()
+                        Button("닉네임과 공부 시작 알림") { showRooms = true }
+                    }
                     Divider()
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
@@ -275,6 +282,7 @@ struct MeterSettings: View {
             model.refreshPermissions()
         }
         .onDisappear { model.cancelCameraTest() }
+        .sheet(isPresented: $showRooms) { RoomSheet(friends: model.friends, page: .preferences) }
         .sheet(isPresented: $editSites) { SiteEditor(model: model) }
         .sheet(isPresented: $showScreenHelp) { ScreenAccessGuide(model: model) }
     }
@@ -305,232 +313,5 @@ private extension Text {
     func settingsNote() -> some View {
         font(.callout).foregroundStyle(Color.muted)
             .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-struct FriendSettings: View {
-    @ObservedObject var friends: Friends
-    @Environment(\.dismiss) private var dismiss
-    @State private var nickname = ""
-    @State private var enteringCode = false
-    @State private var input = ""
-    @State private var copied = false
-    @State private var removing: FriendStatus?
-
-    private var name: String { nickname.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var unsaved: Bool { friends.connected && name != friends.nickname }
-    private var canConnect: Bool { !name.isEmpty && !unsaved && !friends.busy }
-    private var normalized: String? { InviteCode.normalized(input) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("친구 연결").font(.system(size: 18, weight: .semibold))
-                if friends.busy { ProgressView().controlSize(.small).accessibilityLabel("연결 중") }
-                Spacer()
-                Button("완료") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.plain).foregroundStyle(Color.sideIcon).font(.system(size: 14, weight: .medium))
-            }.padding(.horizontal, 24).padding(.vertical, 18)
-            Divider()
-            if friends.configured {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        profile
-                        connection
-                        if let message = friends.message {
-                            Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !friends.members.isEmpty {
-                            Divider()
-                            ConnectedFriends(friends: friends, alerts: friends.alerts) { removing = $0 }
-                        }
-                    }.padding(.horizontal, 24).padding(.vertical, 18)
-                }
-            } else {
-                ContentUnavailableView("친구 연결을 사용할 수 없어요", systemImage: "person.2.slash",
-                                       description: Text("이 앱에는 친구 연결 서버가 설정되어 있지 않아요.\n공부 시간은 이 Mac에 계속 기록돼요."))
-            }
-        }
-        .frame(width: 500, height: friends.members.isEmpty ? (friends.code == nil ? 332 : 362) : 510)
-        .onAppear {
-            nickname = friends.nickname
-            if friends.connected && friends.configured { friends.refresh() }
-        }
-        .onChange(of: friends.nickname) { nickname = friends.nickname }
-        .onChange(of: friends.code) { copied = false }
-        .onChange(of: friends.members.map(\.id)) { before, after in
-            if after.count > before.count && enteringCode && !input.isEmpty {
-                input = ""
-                enteringCode = false
-            }
-        }
-        .confirmationDialog("친구 연결 해제", isPresented: Binding(
-            get: { removing != nil },
-            set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { friend in
-            Button("연결 해제", role: .destructive) { friends.remove(friend.id) }
-            Button("취소", role: .cancel) {}
-        } message: { friend in
-            Text("\(friend.name)님과 연결을 해제하면 서로의 상태와 공부 시간이 보이지 않아요.")
-        }
-    }
-
-    private var profile: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 12) {
-                Text("내 닉네임").font(.system(size: 14, weight: .medium))
-                TextField("친구에게 보일 이름", text: $nickname)
-                    .textFieldStyle(.roundedBorder).controlSize(.large)
-                    .disabled(friends.busy)
-                    .onSubmit {
-                        if unsaved && !name.isEmpty { friends.rename(name) }
-                    }
-                if unsaved {
-                    Button("저장") { friends.rename(name) }.disabled(friends.busy || name.isEmpty)
-                }
-            }
-            if unsaved { Text("닉네임을 저장한 뒤 친구를 연결해 주세요.").settingsNote() }
-        }
-    }
-
-    private var connection: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Picker("친구 연결", selection: $enteringCode) {
-                Text("친구 초대").tag(false)
-                Text("코드로 참여").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.large).frame(maxWidth: .infinity).disabled(friends.busy)
-            if enteringCode {
-                HStack(spacing: 10) {
-                    TextField("친구가 보낸 코드 8자리", text: $input)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(join)
-                        .disabled(friends.busy)
-                    Button("연결", action: join).buttonStyle(.borderedProminent)
-                        .disabled(!canConnect || normalized == nil)
-                }.controlSize(.large)
-                if !input.isEmpty && normalized == nil {
-                    Text("숫자와 영문 A~F로 된 8자리를 확인해 주세요.").settingsNote()
-                }
-            } else if let code = friends.code, let date = friends.expiresAt {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let left = Int(ceil(date.timeIntervalSince(context.date)))
-                    if left > 0 {
-                        activeCode(code, remaining: left)
-                    } else {
-                        makeCode(expired: true)
-                    }
-                }
-            } else {
-                makeCode(expired: false)
-            }
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: "lock").font(.system(size: 13)).foregroundStyle(Color.sideMuted)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("연결한 친구와 닉네임, 공부 상태, 갱신 시각, 오늘과 이번 주 합계, 연속 공부 시간, 누적 티어 점수를 공유해요.")
-                        .font(.system(size: 12.5)).foregroundStyle(Color.sideMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("대화 제목과 앱 이름은 공유하지 않아요.")
-                        .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.sideIcon)
-                }
-            }
-        }
-    }
-
-    private func join() {
-        guard canConnect, let code = normalized else { return }
-        friends.join(name, code: code)
-    }
-
-    private func makeCode(expired: Bool) -> some View {
-        HStack(spacing: 15) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(expired ? "코드가 만료됐어요" : "초대 코드").font(.headline)
-                Text("10분 동안 한 명만 사용할 수 있어요.").settingsNote()
-            }
-            Spacer()
-            Button(expired ? "새 코드 만들기" : "코드 만들기") { friends.invite(name) }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!canConnect)
-        }
-    }
-
-    private func activeCode(_ code: String, remaining: Int) -> some View {
-        let formatted = InviteCode.display(code)
-        return VStack(spacing: 10) {
-            HStack {
-                Text(formatted).font(.system(size: 22, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
-                Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(formatted, forType: .string)
-                } label: {
-                    Label(copied ? "복사됨" : "복사", systemImage: copied ? "checkmark" : "doc.on.doc")
-                }
-                .buttonStyle(.borderedProminent).tint(Color.meter(0x504ee3, 0x5755d7))
-                .controlSize(.large).disabled(friends.busy)
-            }
-            HStack {
-                Image(systemName: "clock")
-                Text(String(format: "%d:%02d 남음", remaining / 60, remaining % 60)).monospacedDigit()
-                Text("한 명만 사용 가능").padding(.leading, 6)
-                Spacer()
-                Button("코드 취소") { friends.revoke() }.buttonStyle(.plain).disabled(friends.busy)
-            }.font(.callout).foregroundStyle(Color.subtleInk)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Color.side, in: RoundedRectangle(cornerRadius: 12))
-    }
-
-}
-
-private struct ConnectedFriends: View {
-    @ObservedObject var friends: Friends
-    @ObservedObject var alerts: StudyStartAlerts
-    let remove: (FriendStatus) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("연결된 친구")
-                Spacer()
-                if alerts.requesting != nil {
-                    ProgressView().controlSize(.small)
-                    Text("Mac에서 알림 권한 확인 중")
-                } else {
-                    Label("공부 시작 알림", systemImage: "bell")
-                        .labelStyle(.titleAndIcon)
-                }
-            }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.sideMuted)
-                .padding(.bottom, 6)
-            ForEach(friends.members) { friend in
-                HStack {
-                    Text(friend.name).font(.system(size: 14, weight: .medium)).lineLimit(1).help(friend.name)
-                    Spacer()
-                    Toggle(friend.name + " 공부 시작 알림", isOn: Binding(
-                        get: { alerts.enabled.contains(friend.id) },
-                        set: { value in Task { await alerts.set(value, for: friend.id) } }
-                    ))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Color.live)
-                    .disabled(alerts.requesting != nil || friends.busy)
-                    .help("내가 공부 중이 아닐 때만 알려요. 같은 친구는 1시간에 한 번까지 받아요.")
-                    Menu {
-                        Button("연결 해제", role: .destructive) { remove(friend) }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color.sideMuted).frame(width: 24, height: 28)
-                    }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .disabled(friends.busy)
-                    .accessibilityLabel(friend.name + " 연결 관리")
-                }.frame(height: 34)
-            }
-            if let issue = alerts.issue {
-                Text(issue).font(.callout).foregroundStyle(Color.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
-            }
-        }
-        .task { await alerts.checkPermission() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await alerts.checkPermission() }
-        }
     }
 }

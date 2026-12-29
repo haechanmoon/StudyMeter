@@ -85,7 +85,9 @@ import AppKit
             FriendStatus(id:"c",name:"도윤",minutes:74,state:"rest",updatedAt:Date(),weekMinutes:684),
             FriendStatus(id:"d",name:"서윤",minutes:55,state:"study",updatedAt:Date(),runMinutes:39,weekMinutes:174)
         ]
-        peers.example(FriendSnapshot(name:"가온",sharing:true,code:nil,expiresAt:nil,members:members))
+        peers.example(FriendSnapshot(name:"가온",sharing:true,code:nil,expiresAt:nil,members:members,
+            me:"qa-me", rooms:[StudyRoom(id:"qa",name:"스터디방",owner:"qa-me",
+                                        ids:["qa-me"] + members.map(\.id),allowInvites:true)]))
         setenv("STUDYMETER_PREVIEW_FRIEND","b",1)
         try render(ContentView(model:current),"tier-dark",dark:true)
         try render(ContentView(model:current),"tier-compact",width:820,height:540)

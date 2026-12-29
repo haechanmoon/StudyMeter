@@ -3,6 +3,25 @@ import AppKit
 
 @main
 enum Preview {
+    // Use the same id in different rooms to exercise deduplication in the
+    // menu bar and alerts. All snapshots stay inside the offline PREVIEW build.
+    private static func roomSnapshot(_ members: [FriendStatus]) -> FriendSnapshot {
+        let me = "qa-me"
+        let ids = members.map(\.id)
+        precondition((3...17).contains(ids.count))
+        let owned = StudyRoom(id: "backend", name: "백엔드 스터디", owner: me,
+                              ids: [me] + ids.prefix(9), allowInvites: true,
+                              code: "B29EA418", expiresAt: Date().addingTimeInterval(1750))
+        let shared = StudyRoom(id: "morning", name: "아침 공부", owner: ids[0],
+                               ids: [me, ids[0], ids[2]], allowInvites: true,
+                               code: nil, expiresAt: nil)
+        let restricted = StudyRoom(id: "reading", name: "책 읽는 사람들", owner: ids[1],
+                                   ids: [me, ids[1]] + ids.dropFirst(9),
+                                   allowInvites: false, code: nil, expiresAt: nil)
+        return FriendSnapshot(name: "가온", sharing: true, code: nil, expiresAt: nil, members: members,
+                              partial: nil, me: me, rooms: [owned, shared, restricted], createdRoom: nil)
+    }
+
     @MainActor static func main() throws {
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -35,6 +54,35 @@ enum Preview {
             try picture.representation(using: .png, properties: [:])!.write(to: file)
             print("Rendered", name)
         }
+        if ProcessInfo.processInfo.environment["METER_ROOM_PREVIEWS"] == "1" {
+            try render(WelcomeFlow(model: model, step: .ready), "welcome-room", width: 820, height: 540)
+            try render(ContentView(model: model), "room-empty", width: 820, height: 540)
+            try render(RoomSheet(friends: peers, page: .create), "room-create", width: 414, height: 310)
+            try render(RoomSheet(friends: peers, page: .join), "room-join", width: 414, height: 224, dark: true)
+            prefs.set(true, forKey: "meter.allowRoomSharing")
+            let now = Date()
+            peers.example(roomSnapshot([
+                FriendStatus(id: "a", name: "지우", minutes: 185, state: "study", updatedAt: now,
+                             runMinutes: 42, weekMinutes: 1327, tierUnits: 18100 * 360000),
+                FriendStatus(id: "b", name: "수현", minutes: 96, state: "rest", updatedAt: now, weekMinutes: 684),
+                FriendStatus(id: "c", name: "도윤", minutes: 47, state: "study", updatedAt: now,
+                             runMinutes: 9, weekMinutes: 269)
+            ]))
+            precondition(peers.rooms.count == 3 && peers.members.count == 3 && peers.studyingCount == 2)
+            peers.selectRoom("reading")
+            precondition(peers.members(in: peers.selectedRoom).map(\.id) == ["b"] && peers.studyingCount == 2)
+            peers.selectRoom("backend")
+            try render(ContentView(model: model), "room-joined", width: 1060, height: 746)
+            try render(ContentView(model: model), "room-dark", width: 820, height: 540, dark: true)
+            try render(MeterPopup(model: model).background(Color.paper), "room-popup", width: 320, height: 486)
+            try render(RoomPicker(friends:peers, selected:nil, popup:true, select:{ _ in }, open:{ _ in })
+                .background(Color.paper), "room-filter", width:223, height:158, dark:true)
+            try render(RoomSheet(friends: peers, page: .invite("backend")), "room-invite", width: 414, height: 267)
+            try render(RoomSheet(friends: peers, page: .manage("backend")), "room-owner", width: 414, height: 360)
+            try render(RoomSheet(friends: peers, page: .manage("reading")), "room-member", width: 414, height: 285, dark: true)
+            try render(RoomSheet(friends: peers, page: .preferences), "room-alerts", width: 448, height: 390)
+            return
+        }
         if ProcessInfo.processInfo.environment["METER_WELCOME_PREVIEWS"] == "1" {
             if let icon = NSImage(contentsOfFile: "Resources/AppIcon.icns") { NSApp.applicationIconImage = icon }
             for step in WelcomeStep.allCases {
@@ -54,7 +102,7 @@ enum Preview {
             return
         }
         try render(ContentView(model: model), "first-open",width: 820, height: 540)
-        try render(FriendSettings(friends: peers).background(Color.paper), "connect", width: 500, height: 332)
+        try render(RoomSheet(friends: peers, page: .create), "connect", width: 414, height: 310)
         try render(SiteEditor(model: model).background(Color.paper), "sites", width: 530, height: 510)
         var log: [MinuteRecord] = []
         func add(_ start: Int, _ count: Int, _ category: Category, _ app: String, _ domain: String = "") {
@@ -128,8 +176,9 @@ enum Preview {
         let sample = [FriendStatus(id:"a",name:"지우",minutes:185,state:"study",updatedAt:Date(),runMinutes:42,weekMinutes:1327),
                       FriendStatus(id:"b",name:"수현",minutes:96,state:"rest",updatedAt:Date(),weekMinutes:684),
                       FriendStatus(id:"c",name:"도윤",minutes:47,state:"offline",updatedAt:Date().addingTimeInterval(-300))]
-        prefs.set(true, forKey: "meter.allowSharing")
-        peers.example(FriendSnapshot(name:"가온", sharing:true,code:"B29EA418",expiresAt:Date().addingTimeInterval(600),members:sample))
+        prefs.set(true, forKey: "meter.allowRoomSharing")
+        peers.example(roomSnapshot(sample))
+        peers.selectRoom("backend")
         seeded.lastCategory = .study
         seeded.lastSample = Date()
         seeded.running = true
@@ -180,7 +229,7 @@ enum Preview {
         seeded.status = "17:04  공부  토스 테크"
         try render(ActivityList(model: seeded, filter: .constant(nil), compact: true, editSite: { _ in })
             .padding(24).background(Color.paper), "all-activities", width: 580, height: 535)
-        try render(FriendSettings(friends:peers).background(Color.paper), "sharing",width:500, height:510)
+        try render(RoomSheet(friends: peers, page: .preferences), "sharing", width: 448, height: 390)
         try render(MeterPopup(model:model).background(Color.paper), "popup",width:320, height:486)
         precondition(peers.sharing && peers.members.count == 3)
         let originalRules = try store.loadRules()
@@ -265,9 +314,10 @@ enum Preview {
             FriendStatus(id: "b", name: "도윤", minutes: 47, state: "offline", updatedAt: Date(), weekMinutes: 250),
             FriendStatus(id: "c", name: "수현", minutes: 96, state: "rest", updatedAt: Date(), weekMinutes: 684)
         ]
-        prefs.set(true, forKey: "meter.allowSharing")
+        prefs.set(true, forKey: "meter.allowRoomSharing")
         func populate() {
-            peers.example(FriendSnapshot(name: "가온", sharing: true, code: nil, expiresAt: nil, members: members))
+            peers.example(roomSnapshot(members))
+            peers.selectRoom("backend")
         }
         func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, dark: Bool = false, details: Bool = false) throws {
             try capture(ContentView(model: model, showDetails: details), name, w, h, dark)

@@ -125,13 +125,29 @@ struct FriendStatus: Decodable, Identifiable, Equatable {
     }
 }
 
+struct StudyRoom: Decodable, Identifiable, Equatable {
+    let id, name, owner: String
+    let ids: [String]
+    let allowInvites: Bool
+    var code: String? = nil
+    var expiresAt: Date? = nil
+}
+
+struct RoomPreview: Decodable, Equatable {
+    let id, name, ownerName: String
+    let count: Int
+}
+
 struct FriendSnapshot: Decodable {
     let name: String
     let sharing: Bool
     let code: String?
     let expiresAt: Date?
-    let members: [FriendStatus]
+    var members: [FriendStatus]
     var partial: String? = nil
+    var me: String? = nil
+    var rooms: [StudyRoom]? = nil
+    var createdRoom: String? = nil
 
     func visible(at now: Date) -> [FriendStatus] {
         members.map { $0.visible(at: now) }.sorted {
@@ -145,10 +161,16 @@ struct FriendSnapshot: Decodable {
         let error: String
         var errorDescription: String? {
             switch error {
-            case "code": return "만료되었거나 사용할 수 없는 코드예요. 친구에게 새 코드를 요청해 주세요."
+            case "code": return "만료되었거나 사용할 수 없는 코드예요. 멤버에게 새 코드를 요청해 주세요."
             case "rate": return "코드를 여러 번 틀렸어요. 10분 뒤에 다시 시도해 주세요."
             case "name": return "닉네임은 공백을 제외하고 1~20자로 입력해 주세요."
-            case "disabled": return "친구 연결을 다시 확인하고 있어요."
+            case "disabled": return "스터디방 연결을 다시 확인하고 있어요."
+            case "roomName": return "방 이름은 1~24자로 입력해 주세요."
+            case "room": return "참여 중인 방을 찾지 못했어요."
+            case "member": return "이미 참여 중인 방이에요."
+            case "owner": return "방장은 방을 나갈 수 없어요."
+            case "full": return "정원이 가득 찬 방이에요."
+            case "denied": return "이 작업을 할 수 있는 권한이 없어요."
             default: return "공부 시간과 날짜를 확인한 후 다시 시도해 주세요."
             }
         }

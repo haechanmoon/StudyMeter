@@ -3,11 +3,14 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const db = new PGlite();
 await db.exec("create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$ select current_setting('test.uid')::uuid $$; create schema realtime; create table realtime.messages(topic text, extension text, payload jsonb, event text, private boolean); create function realtime.topic() returns text language sql as $$ select current_setting('test.topic') $$; create function realtime.send(jsonb,text,text,boolean) returns void language sql as $$ insert into realtime.messages values ($3,'broadcast',$1,$2,$4) $$;");
+// Exercise the guarded 2.1.5 migration against the exact schema it expects,
+// then keep the existing compatibility suite running on the current RPC.
+const syncSQL=readFileSync(new URL('fixtures/meter-2.1.5.sql',import.meta.url),'utf8');
 const sql=readFileSync(new URL('meter.sql',import.meta.url),'utf8');
 // Reconstruct the prior RPC from the guarded replacements, avoiding a second
 // copy of the production function. The migration validates its exact version.
 const upgrade=readFileSync(new URL('upgrade-sync.sql',import.meta.url),'utf8');
-let prior=sql.replace('alter table meter_private.people add column if not exists sparse boolean;', '');
+let prior=syncSQL.replace('alter table meter_private.people add column if not exists sparse boolean;', '');
 const tags=/\$old\$([\s\S]*?)\$old\$,\$new\$([\s\S]*?)\$new\$/g;
 for(const [,before,after] of [...upgrade.matchAll(tags)].reverse()) {
   assert.ok(prior.includes(after));
@@ -64,7 +67,7 @@ await db.exec(upgrade);
 await db.exec(upgrade);
 const migrated=await productionRpc();
 assert.deepEqual(migrated.proacl,grants);
-assert.equal(migrated.prosrc,sql.split('$meter$')[1]);
+assert.equal(migrated.prosrc,syncSQL.split('$meter$')[1]);
 assert.deepEqual(await friend(),current);
 await db.exec(sql); await db.exec(sql); // a repeated rollout keeps the existing pair and its snapshot
 assert.deepEqual(await friend(),current);
@@ -122,7 +125,7 @@ assert.equal((await friend()).runMinutes,null);
 assert.equal((await friend()).weekMinutes,null);
 // Simulate the Seoul clock inside this isolated database only. Changing study
 // days resets today's minutes, while only Monday 05:00 clears the week.
-const at = stamp => db.exec(sql.replace("now() at time zone 'Asia/Seoul'", "timestamp '" + stamp + "'"));
+const at = stamp => db.exec(sql.replaceAll("now() at time zone 'Asia/Seoul'", "timestamp '" + stamp + "'"));
 await at('2027-01-02 18:25:00');
 await assert.rejects(()=>db.exec(upgrade),/Unexpected meter_action version/);
 await call(a,'update',{...active,day:'2027-01-02'});

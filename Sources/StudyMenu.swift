@@ -18,7 +18,7 @@ struct StudyMenu: Scene {
             if count > 0 {
                 Image(nsImage: motion.image(minutes: minutes, running: running, count: count))
                     .renderingMode(.template)
-                    .accessibilityLabel("\(Summary.durationText(minutes)), 친구 \(count)명 공부 중")
+                    .accessibilityLabel("\(Summary.durationText(minutes)), 멤버 \(count)명 공부 중")
             } else {
                 Image(systemName: running ? "book.fill" : "book")
                 Text(Summary.durationText(minutes))
@@ -121,7 +121,7 @@ private final class FriendMenuLabel {
             digits.draw(at: NSPoint(x: x + 16, y: 1.5), withAttributes: [.font: countFont, .foregroundColor: NSColor.black])
             return true
         }
-        base.accessibilityDescription = "\(duration), 친구 \(key.count)명 공부 중"
+        base.accessibilityDescription = "\(duration), 멤버 \(key.count)명 공부 중"
     }
 
     func image(frame: Int) -> NSImage {

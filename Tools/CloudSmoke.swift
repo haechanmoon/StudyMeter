@@ -16,6 +16,18 @@ private struct Snapshot: Decodable {
         let state: String
         let sparse: Bool?
     }
+    struct Room: Decodable {
+        let id: String
+        let name: String
+        let owner: String
+        let ids: [String]
+        let allowInvites: Bool
+        let code: String?
+        let expiresAt: Double?
+    }
+    let me: String?
+    let rooms: [Room]?
+    let createdRoom: String?
     let name: String
     let sharing: Bool
     let code: String?
@@ -140,6 +152,76 @@ private actor Notifications {
         print("✓ 두 계정 모두 연결 해제 확인")
     }
 
+    // Reuse only the two temporary compatibility accounts. A room-aware
+    // read opts the profile out of the old pair model permanently.
+    static func exerciseRooms(_ alpha: MeterNetwork, _ beta: MeterNetwork) async throws {
+        func rooms(_ peer: MeterNetwork, _ op: String = "read",
+                   _ fields: [String: String] = [:]) async throws -> Snapshot {
+            let view = try await snapshot(peer, op, fields.merging(["rooms":"1"]) { _, mode in mode })
+            guard view.rooms != nil, view.me != nil, view.code == nil, view.partial == nil else {
+                throw Failure("스터디방 응답의 형식이 예상과 달라요.")
+            }
+            return view
+        }
+        let created = try await rooms(alpha, "createRoom", ["name":"ALPHA", "roomName":"StudyMeter test"])
+        guard let room = created.rooms?.first, room.id == created.createdRoom,
+              let code = room.code, code.count == 8, room.owner == created.me, room.allowInvites,
+              room.ids == [room.owner], (room.expiresAt ?? 0) > Date().timeIntervalSince1970,
+              !created.sharing, created.members.isEmpty else { throw Failure("방 만들기 또는 초대 코드 발급 실패") }
+        let fields = ["room":room.id]
+        let preview = try await rpc(beta, "previewRoom", ["rooms":"1","code":code])
+        guard let summary = try JSONSerialization.jsonObject(with: preview) as? [String:Any],
+              summary.count == 4, summary["id"] as? String == room.id, summary["count"] as? Int == 1,
+              summary["name"] as? String == room.name, summary["ownerName"] as? String == "ALPHA" else {
+            throw Failure("참여 전 방 정보가 예상과 달라요.")
+        }
+        let before = try await rooms(beta)
+        guard before.rooms?.isEmpty == true, !before.sharing, before.members.isEmpty else {
+            throw Failure("미리보기만으로 참여하거나 정보가 공개됐어요.")
+        }
+        let notices = Notifications()
+        await alpha.listen { id in Task { await notices.increment(id) } }
+        try await notices.awaitChange(on: alpha)
+        let baseline = (await notices.count, await alpha.broadcasts)
+        let joined = try await rooms(beta, "joinRoom", ["room":room.id, "code":code, "name":"BETA"])
+        try await notices.awaitChange(on: alpha, since: baseline)
+        let connected = try await rooms(alpha)
+        let peer = try connected.onlyFriend("BETA", state:"private", minutes:nil)
+        guard joined.rooms?.first?.code == nil, joined.rooms?.first?.id == room.id,
+              joined.me == peer.id, Set(connected.rooms?.first?.ids ?? []) == [room.owner,peer.id],
+              await notices.lastPeer == nil else { throw Failure("방 참여 또는 멤버 변경 알림 실패") }
+        print("✓ 스터디방 생성, 미리보기, 코드 참여 및 실시간 멤버 변경 확인")
+
+        for studying in [true, false] {
+            let baseline = (await notices.count, await alpha.broadcasts)
+            let payload = ["rooms":"1","day":day(),"sync":"2","studying":String(studying),
+                           "minutes":"20","runMinutes":studying ? "2" : "0","weekMinutes":"100"]
+            _ = try await rpc(beta, studying ? "share" : "update", payload)
+            try await notices.awaitChange(on: alpha, since: baseline)
+            guard await notices.lastPeer == peer.id else { throw Failure("스터디방 변경 알림 실패") }
+            let read = try await snapshot(alpha, "read", ["rooms":"1","peer":peer.id])
+            _ = try read.onlyFriend("BETA", state:studying ? "study" : "rest", minutes:20,
+                                    runMinutes:studying ? 2 : nil)
+            guard read.partial == peer.id else { throw Failure("스터디방 멤버별 조회 실패") }
+        }
+        await alpha.close()
+        let issued = try await rooms(beta, "roomInvite", fields)
+        guard let issuedCode = issued.rooms?.first?.code, issuedCode != code else {
+            throw Failure("멤버 초대 코드 발급 실패")
+        }
+        _ = try await rooms(alpha, "roomPolicy", ["room":room.id, "allow":"false"])
+        let restricted = try await rooms(beta)
+        guard restricted.rooms?.first?.allowInvites == false, restricted.rooms?.first?.code == nil else {
+            throw Failure("방장 전용 모드에서 멤버 코드가 남아 있어요.")
+        }
+        let left = try await rooms(beta, "leaveRoom", fields)
+        let solo = try await rooms(alpha)
+        guard left.rooms?.isEmpty == true, left.members.isEmpty,
+              solo.members.isEmpty, solo.rooms?.first?.ids == [room.owner] else { throw Failure("방 나가기 실패") }
+        _ = try await rooms(beta, "hide")
+        print("✓ 스터디방 실시간 공부 시작·정지, 멤버 초대, 초대 권한 전환 및 나가기 확인")
+    }
+
     static func main() async {
         guard CommandLine.arguments == [CommandLine.arguments[0], "--live"], MeterNetwork.configured else {
             print("cloudtest.sh --live와 테스트용 설정 파일이 필요해요.")
@@ -153,6 +235,7 @@ private actor Notifications {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
             try await exercise(alpha, beta)
+            try await exerciseRooms(alpha, beta)
         } catch {
             print("✗ \(error.localizedDescription)")
             failed = true

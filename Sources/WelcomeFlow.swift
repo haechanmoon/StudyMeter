@@ -10,7 +10,7 @@ struct WelcomeFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Editor: Int, Identifiable {
-        case sites, friends
+        case sites, joinRoom
         var id: Int { rawValue }
     }
 
@@ -35,7 +35,10 @@ struct WelcomeFlow: View {
         .sheet(item: $editor) { destination in
             switch destination {
             case .sites: SiteEditor(model: model)
-            case .friends: FriendSettings(friends: model.friends)
+            case .joinRoom:
+                RoomSheet(friends: model.friends, page: .join) {
+                    model.closeWelcome(startMeasuring: true)
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -70,10 +73,10 @@ struct WelcomeFlow: View {
                 }
             }
             if step != .ready {
-                Button("건너뛰기") { model.closeWelcome(startMeasuring: false) }
+                Button("건너뛰기") { visit(.ready) }
                     .buttonStyle(.plain).foregroundStyle(Color.subtleInk)
                     .font(.system(size: 13, weight: .medium))
-                    .help(model.running ? "현재 측정을 유지하고 안내 닫기" : "측정을 시작하지 않고 안내 닫기")
+                    .help("측정 시작과 초대 코드 참여로 이동")
                     .padding(.trailing, 24)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -112,7 +115,7 @@ struct WelcomeFlow: View {
         case .ready:
             VStack(spacing: 0) {
                 Spacer(minLength: compact ? 10 : 25)
-                WelcomeReady(model: model, friends: model.friends) { editor = .friends }
+                WelcomeReady(model: model, compact: compact) { editor = .joinRoom }
                 Spacer(minLength: compact ? 10 : 25)
                 previous.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -187,8 +190,8 @@ private struct WelcomeIntro: View {
 
 private struct WelcomeReady: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var friends: Friends
-    let openFriends: () -> Void
+    let compact: Bool
+    let joinRoom: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
     var body: some View {
@@ -199,7 +202,7 @@ private struct WelcomeReady: View {
                 .scaleEffect(appeared || reduceMotion ? 1 : 0.82)
                 .animation(reduceMotion ? nil : .spring(duration: 0.4), value: appeared)
                 .accessibilityHidden(true)
-            Text("준비가 끝났어요.").font(.system(size: 29, weight: .bold)).padding(.top, 26)
+            Text("준비가 끝났어요.").font(.system(size: 29, weight: .bold)).padding(.top, compact ? 17 : 26)
                 .accessibilityAddTraits(.isHeader)
             Text("공부할 앱을 열면 시간이 쌓여요.\n창을 닫아도 메뉴 막대에서 계속 측정해요.")
                 .font(.system(size: 16)).lineSpacing(6).multilineTextAlignment(.center)
@@ -217,16 +220,21 @@ private struct WelcomeReady: View {
             .foregroundStyle(Color.secondaryInk)
             .padding(.horizontal, 20).frame(height: 42)
             .background(Color.meter(0xf4f4f7, 0x151518), in: RoundedRectangle(cornerRadius: 12))
-            .padding(.vertical, 30)
+            .padding(.vertical, compact ? 17 : 30)
             .accessibilityElement(children: .ignore).accessibilityLabel("메뉴 막대 예시")
             Button { model.closeWelcome(startMeasuring: true) } label: {
                 Label(model.running ? "오늘로 돌아가기" : "측정 시작", systemImage: model.running ? "arrow.right" : "play.fill")
             }.buttonStyle(WelcomeAction()).keyboardShortcut(.defaultAction)
-            Button(action: openFriends) {
-                Label(friends.members.isEmpty ? "친구와 함께하기" : "친구 연결 관리", systemImage: "person.badge.plus")
-                    .frame(height: 38)
-            }.buttonStyle(.plain).foregroundStyle(Color.secondaryInk)
-                .font(.system(size: 13, weight: .medium)).padding(.top, 7)
+            Button(action: joinRoom) {
+                HStack(spacing: 7) {
+                    Image(systemName: "person.badge.plus")
+                    Text("초대 코드로 참여하기")
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                }.frame(width: 188, height: 38).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Color.blueInk)
+            .font(.system(size: 13.5, weight: .medium)).padding(.top, 7)
+            .accessibilityHint("스터디방에 참여하면 자동 측정을 시작해요.")
         }.onAppear { appeared = true }
     }
 }

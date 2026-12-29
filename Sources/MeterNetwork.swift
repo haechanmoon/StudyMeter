@@ -34,12 +34,12 @@ actor MeterNetwork {
         case config, storage, auth, limited, unavailable, rejected
         var errorDescription: String? {
             switch self {
-            case .config: return "친구 연결을 지원하는 앱 버전이 필요해요."
-            case .storage: return "이 Mac의 친구 연결 정보를 읽거나 저장할 수 없어요."
-            case .auth: return "이 기기의 친구 연결을 인증할 수 없어요."
+            case .config: return "스터디방 연결을 지원하는 앱 버전이 필요해요."
+            case .storage: return "이 Mac의 스터디방 연결 정보를 읽거나 저장할 수 없어요."
+            case .auth: return "이 기기의 스터디방 연결을 인증할 수 없어요."
             case .limited: return "요청이 많아요. 잠시 후 다시 시도해 주세요."
-            case .unavailable: return "친구 연결을 확인할 수 없어요. 인터넷 연결을 확인해 주세요."
-            case .rejected: return "친구 요청을 처리할 수 없어요. 입력 내용을 확인해 주세요."
+            case .unavailable: return "스터디방 연결을 확인할 수 없어요. 인터넷 연결을 확인해 주세요."
+            case .rejected: return "스터디방 요청을 처리할 수 없어요. 입력 내용을 확인해 주세요."
             }
         }
     }

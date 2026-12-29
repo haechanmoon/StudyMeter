@@ -23,8 +23,19 @@ private struct UpdateReceipt: Decodable { let ack: Bool }
 final class Friends: ObservableObject {
     @Published private(set) var nickname = ""
     @Published private(set) var members: [FriendStatus] = []
-    @Published private(set) var code: String?
-    @Published private(set) var expiresAt: Date?
+    @Published private(set) var rooms: [StudyRoom] = []
+    @Published private(set) var me = ""
+    @Published private(set) var preview: RoomPreview?
+    @Published private(set) var createdRoom: String?
+    @Published private(set) var roomAction = 0
+    @Published private var selectedID: String?
+    var selectedRoom: StudyRoom? { rooms.first { $0.id == selectedID } ?? rooms.first }
+
+    func members(in room: StudyRoom?) -> [FriendStatus] {
+        guard let room else { return members }
+        let ids = Set(room.ids)
+        return members.filter { ids.contains($0.id) }
+    }
     @Published private(set) var connected = false
     @Published private(set) var sharing = false
     @Published private(set) var pendingHide = false
@@ -47,9 +58,8 @@ final class Friends: ObservableObject {
     private var nextAttempt = Date.distantPast
     private var retry = false
     private static let hideKey = "meter.hideWhenOnline"
-    private static let consentKey = "meter.allowSharing"
-    // Survives the inviter quitting between generating a code and the other person joining.
-    private static let awaitingKey = "meter.membersBeforeInvite"
+    private static let consentKey = "meter.allowRoomSharing"
+    private static let selectionKey = "meter.currentRoom"
 
     #if PREVIEW
     let configured = true
@@ -62,6 +72,7 @@ final class Friends: ObservableObject {
 
     init(defaults: UserDefaults = .standard, banners: FriendBannerService? = nil) {
         self.defaults = defaults
+        selectedID = defaults.string(forKey: Self.selectionKey)
         alerts = StudyStartAlerts(defaults: defaults, service: banners)
         pendingHide = defaults.bool(forKey: Self.hideKey)
     }
@@ -100,17 +111,32 @@ final class Friends: ObservableObject {
         if enabled { drain() }
     }
 
-    func invite(_ name: String) { submit("invite", ["name":name]) }
-    func join(_ name: String, code: String) {
-        guard let normalized = InviteCode.normalized(code) else { return }
-        submit("join", ["name":name, "code":normalized])
+    func clearRoomMessage() { message = nil }
+    func selectRoom(_ id: String) {
+        guard rooms.contains(where: { $0.id == id }) else { return }
+        selectedID = id
+        defaults.set(id, forKey: Self.selectionKey)
     }
-    func revoke() { submit("revoke") }
-    func remove(_ id: String) { submit("remove", ["id":id]) }
+    func createRoom(_ name: String, roomName: String) {
+        submit("createRoom", ["name":name, "roomName":roomName])
+    }
+    func previewRoom(_ code: String) {
+        guard let normalized = InviteCode.normalized(code), !busy else { return }
+        preview = nil
+        submit("previewRoom", ["code":normalized])
+    }
+    func joinRoom(_ name: String, code: String, room: String) {
+        guard let normalized = InviteCode.normalized(code) else { return }
+        submit("joinRoom", ["name":name, "code":normalized, "room":room])
+    }
+    func roomInvite(_ room: String) { submit("roomInvite", ["room":room]) }
+    func roomRevoke(_ room: String) { submit("roomRevoke", ["room":room]) }
+    func roomPolicy(_ room: String, allow: Bool) { submit("roomPolicy", ["room":room, "allow":String(allow)]) }
+    func roomRemove(_ room: String, id: String) { submit("roomRemove", ["room":room, "id":id]) }
+    func leaveRoom(_ room: String) { submit("leaveRoom", ["room":room]) }
     func rename(_ name: String) { submit("rename", ["name":name]) }
 
     private func requestHide() {
-        defaults.set(false, forKey: Self.consentKey)
         defaults.set(true, forKey: Self.hideKey)
         sharing = false
         pendingHide = true
@@ -148,10 +174,6 @@ final class Friends: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 guard let self else { break }
-                if let expiry = self.expiresAt, expiry <= Date(), self.code != nil {
-                    self.code = nil
-                    self.needsRefresh = true
-                }
                 if let snapshot = self.observed {
                     let list = snapshot.visible(at: Date())
                     if list != self.members {
@@ -198,7 +220,7 @@ final class Friends: ObservableObject {
         sending = true
         Task { [weak self] in
             guard let self else { return }
-            await self.perform(op, fields: fields)
+            await self.perform(op, fields: fields, interactive: interactive)
             if interactive { self.busy = false }
             self.sending = false
             self.drain()
@@ -220,13 +242,21 @@ final class Friends: ObservableObject {
             needsRefresh = true
             return
         }
-        var raw = previous.members
-        raw[index] = response.members[0]
-        accept(FriendSnapshot(name: response.name, sharing: response.sharing, code: response.code,
-                              expiresAt: response.expiresAt, members: raw), after: op)
+        var next = previous
+        next.members[index] = response.members[0]
+        accept(next, after: op)
     }
 
-    private func accept(_ snapshot: FriendSnapshot, after action: String = "read") {
+    private func accept(_ response: FriendSnapshot, after action: String = "read") {
+        var snapshot = response
+        me = snapshot.me ?? ""
+        rooms = (snapshot.rooms ?? []).filter { $0.ids.contains(me) }
+        if let fallback = selectedRoom, fallback.id != selectedID { selectRoom(fallback.id) }
+        // Membership is the sole source of visibility. Even a stale response
+        // with an old direct contact cannot feed the ranking or an alert.
+        let allowed = Set(rooms.flatMap(\.ids)).subtracting([me])
+        var seen = Set<String>()
+        snapshot.members = snapshot.members.filter { allowed.contains($0.id) && seen.insert($0.id).inserted }
         connected = !snapshot.name.isEmpty
         nickname = snapshot.name
         observed = snapshot
@@ -234,35 +264,39 @@ final class Friends: ObservableObject {
         let incoming = snapshot.visible(at: now)
         alerts.observe(previous: members, members: incoming, at: now, resync: retry)
         members = incoming
-        code = snapshot.code
-        expiresAt = snapshot.expiresAt
-        // A code alone is not a connection. Wait for the server to confirm a
-        // successful join or an actual new member after issuing the code.
-        let ids = members.map(\.id)
-        let before = defaults.stringArray(forKey: Self.awaitingKey)
-        let accepted = before.map { !Set(ids).subtracting($0).isEmpty } ?? false
-        if action == "invite", code != nil {
-            defaults.set(ids, forKey: Self.awaitingKey)
-        } else if code == nil || action == "revoke" || action == "remove" {
-            defaults.removeObject(forKey: Self.awaitingKey)
-        }
-        if !members.isEmpty && (action == "join" || accepted) {
+        // Only the account itself can create or accept membership. Recover
+        // that confirmation even if the original response was lost offline.
+        if !rooms.isEmpty && !defaults.bool(forKey: Self.consentKey) {
             defaults.set(true, forKey: Self.consentKey)
+        }
+        if !rooms.isEmpty && (action == "createRoom" || action == "joinRoom") {
             defaults.removeObject(forKey: Self.hideKey)
             pendingHide = false
         }
-        if members.isEmpty { defaults.removeObject(forKey: Self.consentKey) }
-        sharing = snapshot.sharing && !pendingHide && defaults.bool(forKey: Self.consentKey)
+        if rooms.isEmpty { defaults.removeObject(forKey: Self.consentKey) }
+        sharing = !members.isEmpty && snapshot.sharing && !pendingHide && defaults.bool(forKey: Self.consentKey)
         if snapshot.sharing && !sharing { requestHide() }
         if !sharing { lastPublished = nil }
     }
 
-    private func perform(_ op: String, fields: [String:String]) async {
+    private func perform(_ op: String, fields: [String:String], interactive: Bool) async {
         do {
             let sentAt = Date()
-            let data = try await network.call(op,fields)
+            var payload = fields
+            payload["rooms"] = "1"
+            let data = try await network.call(op,payload)
+            if op == "previewRoom" {
+                let decoder = JSONDecoder()
+                if let error = try? decoder.decode(FriendSnapshot.Rejection.self, from:data) { throw error }
+                preview = try decoder.decode(RoomPreview.self, from:data)
+                roomAction += 1
+                return
+            }
             let receipt = op == "update" && (try? JSONDecoder().decode(UpdateReceipt.self, from: data))?.ack == true
             let snapshot = receipt ? nil : try FriendSnapshot.decode(data)
+            if let snapshot, snapshot.partial == nil, snapshot.me == nil || snapshot.rooms == nil {
+                throw FriendSnapshot.Rejection(error: "room")
+            }
             if op == "hide", snapshot?.sharing == false {
                 defaults.removeObject(forKey: Self.hideKey)
                 pendingHide = false
@@ -277,10 +311,16 @@ final class Friends: ObservableObject {
                 lastPublished = (sentAt, sent)
             }
             if let snapshot { receive(snapshot, requested: fields["peer"], after: op) }
-            if retry || (op != "read" && op != "update") { message = nil }
+            if interactive {
+                if op == "createRoom" { createdRoom = snapshot?.createdRoom }
+                if op == "createRoom", let createdRoom { selectRoom(createdRoom) }
+                if op == "joinRoom", let room = fields["room"] { selectRoom(room); preview = nil }
+                roomAction += 1
+            }
+            if retry || interactive { message = nil }
             retry = false
             nextAttempt = .distantPast
-            if !members.isEmpty || (code != nil && (expiresAt?.timeIntervalSinceNow ?? 0) > 0) {
+            if !rooms.isEmpty {
                 await network.listen { [weak self] peer in Task { @MainActor in self?.invalidate(peer) } }
             } else {
                 await network.close()
@@ -288,9 +328,12 @@ final class Friends: ObservableObject {
         } catch let error as FriendSnapshot.Rejection {
             message = error.localizedDescription
             if error.error == "disabled" { sharing = false; needsRefresh = true }
-            nextAttempt = Date().addingTimeInterval(30)
+            if interactive {
+                if ["room","denied","member"].contains(error.error) { needsRefresh = true }
+                nextAttempt = .distantPast
+            } else { nextAttempt = Date().addingTimeInterval(30) }
         } catch {
-            message = error is DecodingError ? "친구 정보를 불러오지 못했어요." : error.localizedDescription
+            message = error is DecodingError ? "스터디방 정보를 불러오지 못했어요." : error.localizedDescription
             retry = true
             nextAttempt = Date().addingTimeInterval(45)
         }
