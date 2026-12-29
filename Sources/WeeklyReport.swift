@@ -336,6 +336,14 @@ struct PatternSummary: View {
                 }
                 .font(.system(size: 14)).monospacedDigit()
                 .padding(.horizontal, 4)
+                // SwiftUI applies GridRow accessibility labels to individual cells.
+                // Provide one spoken summary per group, outside the visual grid.
+                .accessibilityRepresentation {
+                    VStack {
+                        if let met = pattern.reached { spokenRow("8시간 이상", met) }
+                        if let shorter = pattern.shorter { spokenRow("8시간 미만", shorter) }
+                    }
+                }
                 if let insight = pattern.insight {
                     Label(insight, systemImage: "lightbulb")
                         .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.sideAccent)
@@ -388,8 +396,11 @@ struct PatternSummary: View {
             Text(Summary.durationText(average.noon)).frame(maxWidth: .infinity, alignment: .trailing)
             Text(Summary.durationText(average.evening)).frame(maxWidth: .infinity, alignment: .trailing)
         }.lineLimit(1).minimumScaleFactor(0.88)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) \(average.count)일, 평균 시작 \(average.clock), 정오까지 \(Summary.durationText(average.noon)), 오후 6시까지 \(Summary.durationText(average.evening))")
+    }
+
+    private func spokenRow(_ title: String, _ average: StudyPatterns.Average) -> some View {
+        Text("\(title) \(average.count)일, 평균 시작 \(average.clock), 정오까지 \(Summary.durationText(average.noon)), 오후 6시까지 \(Summary.durationText(average.evening))")
+            .accessibilityElement(children: .combine)
     }
 }
 
