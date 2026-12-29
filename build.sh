@@ -25,8 +25,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>StudyMeter</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0.1</string>
-<key>CFBundleVersion</key><string>20001</string>
+<key>CFBundleShortVersionString</key><string>2.0.2</string>
+<key>CFBundleVersion</key><string>20002</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>입력이 없을 때 자리에 있는지 이 Mac에서만 확인해요. 사진은 저장하지 않아요.</string>
 <key>NSAppleEventsUsageDescription</key><string>활성 탭의 사이트를 확인하고 ChatGPT 공부 시간은 대화 제목별로 나눠요. 제목은 이 Mac에만 저장해요.</string>

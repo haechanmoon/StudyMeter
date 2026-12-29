@@ -29,25 +29,52 @@ func testWeeklyStudy() {
     }
     var history = StudyHistory()
     let met = period(8, 480), short = period(11, 120)
-    history.days = ["2026-11-30": met, "2026-12-01": short, "2026-12-06": met,
-                    "2026-12-07": met, "2026-12-08": short, "2026-11-08": met,
-                    "2026-12-05": met, "2026-12-04": DayMetrics([record(250, .distract)])]
-    history.unreadable = ["2026-12-05"]
     func patterns() -> StudyPatterns {
         StudyPatterns(history: history, weekEnd: "2026-12-13", today: "2026-12-07")
     }
-    check("Insufficient observations do not imply a pattern", patterns().insight == nil)
-    history.days["2026-12-02"] = met
+    history.days = ["2026-12-07": met, "2026-12-08": short, "2026-11-08": met,
+                    "2026-12-05": met, "2026-12-04": DayMetrics([record(250, .distract)])]
+    history.unreadable = ["2026-12-05"]
+    let empty = patterns()
+    check("No samples from today, future, old, unreadable or non-study days",
+          empty.overall == nil && empty.peakHour == nil && empty.insight == nil)
+    check("First day previews today's values outside the historical groups",
+          empty.todayPreview?.start == "08:00" && empty.todayPreview?.peak == 8 &&
+          empty.reached == nil && empty.shorter == nil)
+    let prior = StudyPatterns(history: history, weekEnd: "2026-12-06", today: "2026-12-07")
+    check("An earlier week never previews today's study", prior.todayPreview == nil)
+    history.days["2026-12-06"] = met
+    let sunday = patterns()
+    check("A single Sunday shows averages and peak without a comparison",
+          sunday.overall?.count == 1 && sunday.overall?.clock == "08:00" && sunday.peakHour == 8 &&
+          sunday.todayPreview == nil && sunday.reached?.count == 1 && sunday.shorter == nil && sunday.insight == nil)
+    history.days["2026-11-09"] = met
+    history.days["2026-12-01"] = short
+    let partial = patterns()
+    check("Overall average weights days equally, comparison waits for both groups",
+          partial.overall?.clock == "09:00" && partial.shorter?.count == 1 && partial.insight == nil)
     history.days["2026-12-03"] = short
     let result = patterns()
-    check("Study days only, exclude Sunday, today, future, unreadable and old dates",
+    check("Both ends of the 28-day range count, peak uses study time across all days",
           result.start == "2026-11-09" && result.end == "2026-12-06" &&
-          result.reached?.count == 2 && result.shorter?.count == 2)
+          result.reached?.count == 2 && result.shorter?.count == 2 &&
+          result.overall?.count == 4 && result.peakHour == 11)
     check("First start, noon and 18:00 means", result.reached?.clock == "08:00" &&
           result.reached?.noon == 240 && result.shorter?.noon == 60 && result.shorter?.evening == 120 &&
           result.insight?.contains("3시간 일찍") == true)
     let midnight = StudyPatterns.Average([period(23, 50),period(1, 60)])
     check("After-midnight start and cutoff averages", midnight?.clock == "00:00" && midnight?.evening == 0)
     let past = StudyPatterns(history: history, weekEnd: "2026-11-29", today: "2026-12-07")
-    check("Previously selected weeks ignore later days", past.end == "2026-11-29" && past.insight == nil)
+    check("Previously selected weeks ignore later days", past.end == "2026-11-29" &&
+          past.overall?.count == 2 && past.shorter == nil && past.insight == nil)
+    history.days = [day: DayMetrics([record(0, .study), record(300, .study)])]
+    check("Tied peak starts at 05:00 before midnight", patterns().peakHour == 5)
+    func slice(_ time: String, _ ms: Int) -> MinuteRecord {
+        MinuteRecord(time: time, category: .study, app: "Terminal", title: "", reason: "",
+                     offsetMS: 0, durationMS: ms)
+    }
+    history.days = [day: DayMetrics([slice("09:00", 35_000), slice("10:00", 45_000), slice("14:00", 20_000)])]
+    let fractional = patterns()
+    check("Sub-minute slices count before rounding and determine the peak",
+          fractional.peakHour == 10 && fractional.overall?.noon == 1 && fractional.overall?.evening == 2)
 }

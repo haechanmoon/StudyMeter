@@ -79,17 +79,24 @@ struct StudyPatterns {
         var clock: String { MinuteRecord.timeText(position: start) }
 
         init?(_ days: [DayMetrics]) {
-            guard days.count >= 2 else { return nil }
-            func average(_ f: (DayMetrics) -> Int) -> Int {
-                (days.reduce(0) { $0 + f($1) } + days.count / 2) / days.count
+            guard !days.isEmpty else { return nil }
+            // Round only after combining every slice, including partial minutes.
+            func meanMinutes(_ milliseconds: (DayMetrics) -> Int) -> Int {
+                let divisor = days.count * 60_000
+                return (days.reduce(0) { $0 + milliseconds($1) } + divisor / 2) / divisor
             }
             count = days.count
-            start = average { $0.firstStudy ?? 0 }
-            noon = average { $0.hourly[StudyDay.startHour..<12].reduce(0,+) }
-            evening = average { $0.hourly[StudyDay.startHour..<18].reduce(0,+) }
+            start = meanMinutes { ($0.firstStudy ?? 0) * 60_000 }
+            noon = meanMinutes { $0.studyBefore(hour: 12) }
+            evening = meanMinutes { $0.studyBefore(hour: 18) }
         }
     }
 
+    // On a user's first day show live values without counting an unfinished
+    // day as below eight hours or including it in completed-day averages.
+    let todayPreview: (start: String, peak: Int)?
+    let overall: Average?
+    let peakHour: Int?
     let reached: Average?
     let shorter: Average?
     let end: String
@@ -101,27 +108,34 @@ struct StudyPatterns {
         let first = StudyDay.move(last, by: -27)
         end = last
         start = first
+        // Sundays count as observations even though they have no daily goal.
         let samples = history.days.compactMap { key, day -> DayMetrics? in
             guard key >= first, key <= last, day.firstStudy != nil,
-                  StudyGoal.required(on: key), !history.unreadable.contains(key) else { return nil }
+                  !history.unreadable.contains(key) else { return nil }
             return day
         }
+        if samples.isEmpty, weekEnd >= today, !history.unreadable.contains(today),
+           let day = history.days[today], let firstStudy = day.firstStudy,
+           let peak = DayMetrics.peak(in: [day]).hour {
+            todayPreview = (MinuteRecord.timeText(position: firstStudy), peak)
+        } else {
+            todayPreview = nil
+        }
+        overall = Average(samples)
+        peakHour = DayMetrics.peak(in: samples).hour
         let goal = StudyGoal.minutes
         reached = Average(samples.filter { $0.study >= goal })
         shorter = Average(samples.filter { $0.study < goal })
-        if let met = reached, let missed = shorter {
-            let diff = missed.start - met.start
-            if abs(diff) >= 10 {
-                insight = "8시간을 채운 날은 평균 " + Summary.durationText(abs(diff)) +
-                    (diff > 0 ? " 일찍 공부를 시작했어요." : " 늦게 공부를 시작했어요.")
-            } else {
-                insight = "8시간을 채운 날은 정오까지 평균 " + Summary.durationText(met.noon) + " 공부했어요."
-            }
-        } else if let group = reached ?? shorter {
-            insight = (reached != nil ? "8시간을 채운 날은" : "8시간 미만으로 공부한 날은") +
-                " 평균 " + group.clock + "에 공부를 시작했어요."
-        } else {
+        guard let met = reached, let missed = shorter, met.count >= 2, missed.count >= 2 else {
             insight = nil
+            return
+        }
+        let diff = missed.start - met.start
+        if abs(diff) >= 10 {
+            insight = "8시간 이상 공부한 날은 평균 " + Summary.durationText(abs(diff)) +
+                (diff > 0 ? " 일찍 공부를 시작했어요." : " 늦게 공부를 시작했어요.")
+        } else {
+            insight = "두 그룹의 평균 공부 시작 시각은 10분도 차이 나지 않아요."
         }
     }
 }

@@ -50,6 +50,21 @@ struct DayMetrics: Equatable {
         self.hourly = hours.map { $0 / 60_000 }
     }
 
+    func studyBefore(hour: Int) -> Int {
+        hourlyMS[StudyDay.startHour..<hour].reduce(0,+)
+    }
+
+    static func peak(in days: [DayMetrics]) -> (hour: Int?, milliseconds: Int) {
+        var peak: Int?, best = 0
+        // Resolve ties in the order the user sees the study-day chart.
+        for index in 0..<24 {
+            let hour = (StudyDay.startHour + index) % 24
+            let count = days.reduce(0) { $0 + $1.hourlyMS[hour] }
+            if count > best { best = count; peak = hour }
+        }
+        return (peak, best)
+    }
+
     private static func isYouTube(_ record: MinuteRecord) -> Bool {
         switch record.app.lowercased() {
         case "youtube", "유튜브", "youtube music", "유튜브 뮤직": return true
@@ -79,13 +94,7 @@ struct WeekMetrics: Equatable {
         desk = days.reduce(0) { $0 + $1.deskMS } / 60_000
         longest = days.map(\.longest).max() ?? 0
         youtube = days.reduce(0) { $0 + $1.youtubeMS } / 60_000
-        var peak: Int?, best = 0
-        // Resolve ties in the order the user sees the study-day chart.
-        for index in 0..<24 {
-            let hour = (StudyDay.startHour + index) % 24
-            let count = days.reduce(0) { $0 + $1.hourlyMS[hour] }
-            if count > best { best = count; peak = hour }
-        }
+        let (peak, best) = DayMetrics.peak(in: days)
         peakHour = best >= 60_000 ? peak : nil
         peakMinutes = best / 60_000
     }

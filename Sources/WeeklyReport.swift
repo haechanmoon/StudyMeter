@@ -73,9 +73,14 @@ struct WeeklyReportPage: View {
                                 .foregroundStyle(Color.subtleInk)
                         }
                         if report.desk == 0 {
-                            ContentUnavailableView("아직 활동 기록이 없어요", systemImage:"chart.bar",
+                            let pattern = StudyPatterns(history: model.history, weekEnd: report.keys.last ?? model.today, today: model.today)
+                            ContentUnavailableView("이 주에 활동 기록이 없어요", systemImage:"chart.bar",
                                 description:Text(current ? "오늘 화면에서 측정을 시작하면 여기에 모여요." : "다른 주의 기록을 확인해 보세요."))
-                                .padding(.top,42)
+                                .padding(.vertical, 20)
+                            if pattern.overall != nil {
+                                Divider()
+                                PatternSummary(pattern: pattern)
+                            }
                         } else {
                             barChart(report)
                             Divider()
@@ -297,35 +302,80 @@ private struct HourGrid: View {
     }
 }
 
-private struct PatternSummary: View {
+struct PatternSummary: View {
     let pattern: StudyPatterns
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 9) {
                 Text("공부 패턴").font(.system(size: 17, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text(StudyCalendar.short(pattern.start) + " – " + StudyCalendar.short(pattern.end) + "   월~토")
-                    .font(.callout).foregroundStyle(Color.subtleInk)
+                if pattern.todayPreview != nil {
+                    Text("오늘 기록").font(.callout).foregroundStyle(Color.subtleInk)
+                } else {
+                    Text("최근 4주")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondaryInk)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.rule.opacity(0.65), in: Capsule())
+                    Text(StudyCalendar.short(pattern.start) + " – " + StudyCalendar.short(pattern.end))
+                        .font(.callout).monospacedDigit().foregroundStyle(Color.subtleInk)
+                }
             }
-            if let observation = pattern.insight {
-                Label(observation, systemImage: "lightbulb")
-                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.sideAccent)
-                    .fixedSize(horizontal: false, vertical: true)
-                Grid(horizontalSpacing: 14, verticalSpacing: 12) {
+            if let total = pattern.overall, let peak = pattern.peakHour {
+                highlights(start: total.clock, peak: peak)
+                Grid(horizontalSpacing: 14, verticalSpacing: 11) {
                     GridRow {
-                        Text("하루 평균").gridColumnAlignment(.leading)
-                        Text("첫 공부").gridColumnAlignment(.trailing)
+                        Text("공부한 날").gridColumnAlignment(.leading)
+                        Text("평균 시작").gridColumnAlignment(.trailing)
                         Text("정오까지").gridColumnAlignment(.trailing)
                         Text("오후 6시까지").gridColumnAlignment(.trailing)
                     }.font(.callout).foregroundStyle(Color.subtleInk)
-                    if let met = pattern.reached { row("8시간 달성", met) }
-                    if let missed = pattern.shorter { row("8시간 미만", missed) }
-                }.font(.system(size:14)).monospacedDigit()
+                    if let met = pattern.reached { row("8시간 이상", met) }
+                    if let shorter = pattern.shorter { row("8시간 미만", shorter) }
+                }
+                .font(.system(size: 14)).monospacedDigit()
+                .padding(.horizontal, 4)
+                if let insight = pattern.insight {
+                    Label(insight, systemImage: "lightbulb")
+                        .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.sideAccent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if let preview = pattern.todayPreview {
+                highlights(start: preview.start, peak: preview.peak, live: true)
             } else {
-                Text("8시간을 채운 날이나 그보다 적게 공부한 날이 이틀 이상 쌓이면 평균을 보여드려요.")
-                    .font(.callout).foregroundStyle(Color.subtleInk).fixedSize(horizontal: false, vertical: true)
+                Text("이 기간에 공부한 기록이 없어요.")
+                    .font(.callout).foregroundStyle(Color.subtleInk)
             }
         }
+    }
+
+    private func highlights(start: String, peak: Int, live: Bool = false) -> some View {
+        let range = MinuteRecord.timeText(peak * 60) + " – " + MinuteRecord.timeText((peak + 1) % 24 * 60)
+        return HStack(spacing: 0) {
+            metric(live ? "첫 공부 시작" : "평균 공부 시작", icon: "clock", value: start)
+                .help(live ? "오늘 처음 공부한 시각이에요." : "공부한 날의 첫 시작 시각을 평균 냈어요.")
+            Rectangle().fill(Color.rule).frame(width: 1, height: 40)
+            metric("가장 많이 공부한 시간대", icon: "chart.bar.fill", value: range)
+                .help("한 시간씩 나눠 공부 시간이 가장 많이 쌓인 구간을 표시해요.")
+        }
+        .padding(.vertical, 15)
+        .background(Color.side, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func metric(_ label: String, icon: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(Color.sideAccent).accessibilityHidden(true)
+                Text(label).foregroundStyle(Color.secondaryInk)
+            }.font(.system(size: 13, weight: .medium))
+            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit().foregroundStyle(Color.ink)
+        }
+        .lineLimit(1).minimumScaleFactor(0.88)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 19)
+        .accessibilityElement(children: .combine)
     }
 
     private func row(_ title: String, _ average: StudyPatterns.Average) -> some View {
@@ -337,7 +387,9 @@ private struct PatternSummary: View {
             Text(average.clock).frame(maxWidth: .infinity, alignment: .trailing)
             Text(Summary.durationText(average.noon)).frame(maxWidth: .infinity, alignment: .trailing)
             Text(Summary.durationText(average.evening)).frame(maxWidth: .infinity, alignment: .trailing)
-        }.lineLimit(1).minimumScaleFactor(0.85)
+        }.lineLimit(1).minimumScaleFactor(0.88)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) \(average.count)일, 평균 시작 \(average.clock), 정오까지 \(Summary.durationText(average.noon)), 오후 6시까지 \(Summary.durationText(average.evening))")
     }
 }
 
