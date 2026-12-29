@@ -25,13 +25,14 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>StudyMeter</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0.0</string>
-<key>CFBundleVersion</key><string>20000</string>
+<key>CFBundleShortVersionString</key><string>2.0.1</string>
+<key>CFBundleVersion</key><string>20001</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSCameraUsageDescription</key><string>입력이 없을 때 자리에 있는지 이 Mac에서만 확인해요. 사진은 저장하지 않아요.</string>
 <key>NSAppleEventsUsageDescription</key><string>활성 탭의 사이트를 확인하고 ChatGPT 공부 시간은 대화 제목별로 나눠요. 제목은 이 Mac에만 저장해요.</string>
-<key>SUFeedURL</key><string>https://github.com/haechanmoon/StudyMeter/releases/latest/download/appcast.xml</string>
+<key>SUFeedURL</key><string>https://github.com/haechanmoon/StudyMeter/releases/latest/download/appcast.xml?channel=stable</string>
 <key>SUPublicEDKey</key><string>3jmf7Odl0FyaZ/2OAoKk3X13u6EXfQka0zX7IHEp4nI=</string>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
 <key>SURequireSignedFeed</key><true/>
 <key>SURequireFeedBundleIdentifier</key><true/>
 <key>SUEnableAutomaticChecks</key><true/>
@@ -70,6 +71,8 @@ lipo -create "$WORK/StudyMeter-arm64" "$WORK/StudyMeter-x86_64" -output "$APP/Co
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 lipo -archs "$APP/Contents/MacOS/StudyMeter"
+clang -fobjc-arc -F "$WORK" -framework Foundation -framework Sparkle -Wl,-rpath,"$WORK" Tools/CheckUpdater.m -o "$WORK/check-updater"
+"$WORK/check-updater" "$APP"
 if [[ -d build/StudyMeter.app ]]; then mv build/StudyMeter.app "$WORK/previous.bundle"; fi
 mv "$APP" build/StudyMeter.app
 echo "$WORK" >build/release-tools
