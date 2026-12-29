@@ -45,6 +45,10 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var sites = SiteRules.standard
     @Published private(set) var appChoices = AppChoices()
     @Published private(set) var health = MeasurementHealth()
+    @Published private(set) var screenAllowed = false
+    @Published private(set) var showScreenGuide = false
+    @Published private(set) var screenSettingsHint: String?
+    private var permissionCheck: Task<Void, Never>?
     @Published var useCamera = UserDefaults.standard.bool(forKey: "cameraEnabled") {
         didSet { UserDefaults.standard.set(useCamera, forKey: "cameraEnabled") }
     }
@@ -150,11 +154,15 @@ final class AppModel: NSObject, ObservableObject {
                 self.followToday()
             }
         }
-        // Version 1 started on launch. Preserve that behavior on upgrade, while
-        // respecting an explicit stop in this version and pre-existing preferences.
-        let prior = UserDefaults.standard.object(forKey: "measureOnOpen") as? Bool
-        let upgraded = FileManager.default.fileExists(atPath: store.rulesURL.path)
-        if prior ?? upgraded { start() }
+        #if !PREVIEW
+        screenAllowed = CGPreflightScreenCaptureAccess()
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let launch = MeasurementLaunch(defaults: .standard, build: Int(build ?? "") ?? 0,
+                                       hasRules: FileManager.default.fileExists(atPath: store.rulesURL.path),
+                                       screenAllowed: screenAllowed)
+        showScreenGuide = launch.showScreenGuide
+        if launch.resume { start() }
+        #endif
     }
 
     func setOpensAtLogin(_ on: Bool) {
@@ -203,6 +211,7 @@ final class AppModel: NSObject, ObservableObject {
     func watchLifecycle() {
         guard observers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
+        watch(.default, NSApplication.didBecomeActiveNotification) { $0.checkScreenAccess() }
         watch(workspace, NSWorkspace.didActivateApplicationNotification) { $0.inspectFront() }
         watch(workspace, NSWorkspace.willSleepNotification) { $0.pauseForSystem("sleep") }
         watch(workspace, NSWorkspace.didWakeNotification) { $0.resumeFromSystem("sleep") }
@@ -430,7 +439,7 @@ final class AppModel: NSObject, ObservableObject {
                 appChoices = try store.loadAppChoices()
                 if problem == "분류 설정을 읽을 수 없어 이전 기준을 사용해요." { problem = nil }
             } catch { problem = "분류 설정을 읽을 수 없어 이전 기준을 사용해요." }
-            if CGPreflightScreenCaptureAccess() { health.observe(.screen,failed:false,at:date) }
+            checkScreenAccess()
         }
         let app = NSWorkspace.shared.frontmostApplication
         let pid = app?.processIdentifier
@@ -470,15 +479,17 @@ final class AppModel: NSObject, ObservableObject {
         }
         if category == .study && source.app == "ChatGPT" && chatTitles != nil {
             if abs(date.timeIntervalSince(lastTitleRead)) >= 1.8 {
+                checkScreenAccess()
                 lastTitleRead = date
                 stableName = ChatWindow.read(front)
-                health.observe(.screen, failed: !CGPreflightScreenCaptureAccess() && !AXIsProcessTrusted(), at:date)
+                health.observe(.screen, failed: !screenAllowed && !AXIsProcessTrusted(), at:date)
             }
             use(native(category,reason,stableName),at:now)
         } else if category == .unclear, let chosen = appChoices.category(for:id,app:source.app) {
             use(native(chosen,"앱 분류 설정"),at:now)
         } else if WindowStudy.eligible(app:source.app,bundleID:id,classification:category) {
-            let allowed = CGPreflightScreenCaptureAccess()
+            checkScreenAccess()
+            let allowed = screenAllowed
             health.observe(.screen,failed:!allowed,at:date)
             use(allowed && recognizedPID == pid ? native(.study,"학습 자료 인식") : native(category,reason),at:now)
             if allowed && probe == nil && abs(date.timeIntervalSince(lastImageRead)) >= 60 {
@@ -673,7 +684,62 @@ final class AppModel: NSObject, ObservableObject {
         cameras = CameraSensor.cameras()
     }
 
-    func openPrivacySettings(_ section: String) {
+    func dismissScreenGuide() {
+        showScreenGuide = false
+    }
+
+    // Observe only, without prompting. A running timer picks up the restored
+    // sources on the next normal sample, even if the main window is closed.
+    func checkScreenAccess() {
+        #if !PREVIEW
+        let allowed = CGPreflightScreenCaptureAccess()
+        guard allowed != screenAllowed else { return }
+        screenAllowed = allowed
+        MeasurementLaunch.recordScreenAccess(allowed, defaults: .standard)
+        lastTitleRead = .distantPast
+        lastImageRead = .distantPast
+        stableName = nil
+        recognizedPID = nil
+        if allowed {
+            permissionCheck?.cancel()
+            permissionCheck = nil
+            health.observe(.screen, failed: false, at: Date())
+            screenSettingsHint = nil
+            showScreenGuide = false
+        }
+        #endif
+    }
+
+    // Only a user action may open System Settings or ask macOS for access.
+    func openScreenSettings() {
+        #if !PREVIEW
+        checkScreenAccess()
+        guard !screenAllowed else { return }
+        // The update guide links directly to the pane. On first setup the
+        // system permission request also registers our app in the list.
+        if !showScreenGuide {
+            _ = CGRequestScreenCaptureAccess()
+            checkScreenAccess()
+            guard !screenAllowed else { return }
+        }
+        let opened = openPrivacySettings("Privacy_ScreenCapture")
+        screenSettingsHint = opened
+            ? "StudyMeter를 켜고 ‘종료 후 다시 열기’가 보이면 선택해 주세요."
+            : "시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 기록에서 StudyMeter를 켜세요."
+        permissionCheck?.cancel()
+        permissionCheck = Task { [weak self] in
+            // Bounded local checks while the user is in System Settings.
+            for _ in 0..<60 {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, !self.screenAllowed else { return }
+                self.checkScreenAccess()
+            }
+        }
+        #endif
+    }
+
+    @discardableResult
+    func openPrivacySettings(_ section: String) -> Bool {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(section)")!)
     }
 }

@@ -48,7 +48,7 @@ struct ChatDetails: View {
         #if PREVIEW
         return false
         #else
-        return sources.contains { $0.app == "ChatGPT" } && !CGPreflightScreenCaptureAccess() && !AXIsProcessTrusted()
+        return sources.contains { $0.app == "ChatGPT" } && !model.screenAllowed && !AXIsProcessTrusted()
         #endif
     }
 
@@ -102,11 +102,12 @@ struct ChatDetails: View {
                         .font(.callout).foregroundStyle(Color.subtleInk).fixedSize(horizontal: false, vertical: true)
                 } else if report.items.contains(where: { $0.title == nil }) {
                     if needsPermission {
-                        Button("Mac 앱의 창 제목을 위한 화면 기록 권한 설정") {
-                            if !CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess() {
-                                model.openPrivacySettings("Privacy_ScreenCapture")
-                            }
-                        }.buttonStyle(.link).font(.callout)
+                        Button("Mac 앱의 창 제목을 위한 화면 기록 권한 설정", action: model.openScreenSettings)
+                            .buttonStyle(.link).font(.callout)
+                        if let hint = model.screenSettingsHint {
+                            Text(hint).font(.callout).foregroundStyle(Color.subtleInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             } else {
@@ -130,6 +131,7 @@ struct ChatDetails: View {
             }
         }
         .padding(20).frame(width: 364)
+        .onAppear { model.checkScreenAccess() }
         .task(id: LoadKey(range: range, minutes: minutes)) {
             let result = await model.conversations(in: range)
             if !Task.isCancelled { report = result }

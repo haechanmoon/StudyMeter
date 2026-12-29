@@ -46,9 +46,9 @@ extension Category {
 }
 
 enum Panel: Identifiable {
-    case sites(String), options, friends
+    case sites(String), options, friends, screenGuide
     var id: Int {
-        switch self { case .sites: return 0; case .options: return 1; case .friends: return 2 }
+        switch self { case .sites: return 0; case .options: return 1; case .friends: return 2; case .screenGuide: return 3 }
     }
 }
 
@@ -147,7 +147,14 @@ struct ContentView: View {
             case .sites(let suggested): SiteEditor(model: model, suggested: suggested)
             case .options: MeterSettings(model: model)
             case .friends: FriendSettings(friends: model.friends)
+            case .screenGuide:
+                ScreenAccessGuide(model: model)
+                    .onDisappear { model.dismissScreenGuide() }
             }
+        }
+        .onChange(of: model.showScreenGuide, initial: true) { _, show in
+            if show && panel == nil { panel = .screenGuide }
+            if !show, case .screenGuide = panel { panel = nil }
         }
         .onChange(of: model.day) { filter = .study; showMinutes = false; expanded = false }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -226,7 +233,7 @@ struct ContentView: View {
     @ViewBuilder private func healthAction(for issue: MeasurementHealth.Check) -> some View {
         switch issue {
         case .screen:
-            Button("화면 기록 설정") { model.openPrivacySettings("Privacy_ScreenCapture") }
+            Button("화면 기록 설정", action: model.openScreenSettings)
         case .chrome:
             Button("자동화 설정") { model.openPrivacySettings("Privacy_Automation") }
         case .camera:

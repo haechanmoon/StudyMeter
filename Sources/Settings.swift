@@ -87,11 +87,51 @@ struct SiteEditor: View {
     }
 }
 
+struct ScreenAccessGuide: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label {
+                Text("화면 기록 권한을 확인해 주세요")
+                    .font(.system(size: 18, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            } icon: {
+                Image(systemName: "text.viewfinder")
+                    .font(.system(size: 21, weight: .medium)).foregroundStyle(Color.blueInk)
+            }
+            Text("Mac용 ChatGPT 대화 제목과 미분류 앱의 글자를 읽을 때 필요해요. 권한 없이도 공부 시간은 기록돼요.")
+                .font(.system(size: 13.5)).lineSpacing(4).foregroundStyle(Color.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            if let hint = model.screenSettingsHint {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(hint)
+                    Text("목록에 없다면 + 버튼으로 현재 앱을 추가하세요. 이미 켜져 있는데도 연결되지 않으면 목록에서 뺀 뒤 다시 추가하세요.")
+                    Button("Finder에서 현재 앱 보기") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }.buttonStyle(.plain).foregroundStyle(Color.blueInk)
+                }
+                .font(.callout).lineSpacing(3).foregroundStyle(Color.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12).background(Color.side, in: RoundedRectangle(cornerRadius: 10))
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                Button("나중에") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("시스템 설정 열기", action: model.openScreenSettings)
+                    .keyboardShortcut(.defaultAction).tint(Color.meter(0x504ee3, 0x5755d7))
+            }
+            .controlSize(.large).padding(.top, 4)
+        }
+        .padding(24).frame(width: 436).foregroundStyle(Color.ink)
+    }
+}
+
 struct MeterSettings: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var editSites = false
-    @State private var screenAccess = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,17 +161,15 @@ struct MeterSettings: View {
                         HStack {
                             Label("화면 글자 인식", systemImage: "text.viewfinder").font(.headline)
                             Spacer()
-                            if screenAccess {
+                            if model.screenAllowed {
                                 Text("자동").font(.callout).foregroundStyle(Color.muted)
                             } else {
-                                Button("화면 기록 권한 설정") {
-                                    screenAccess = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-                                    if !screenAccess { model.openPrivacySettings("Privacy_ScreenCapture") }
-                                }
+                                Button("화면 기록 권한 설정", action: model.openScreenSettings)
                             }
                         }
-                        Text("분류가 어려울 때만 현재 창의 글자를 이 Mac에서 확인해요. 이미지와 읽은 글은 저장하지 않아요.")
+                        Text("ChatGPT는 창 제목만 읽어요. 미분류 앱은 이 Mac에서 현재 창의 글자를 확인하고 화면 이미지는 저장하지 않아요.")
                             .settingsNote()
+                        if let hint = model.screenSettingsHint { Text(hint).settingsNote() }
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 9) {
@@ -154,10 +192,7 @@ struct MeterSettings: View {
                 .toggleStyle(.switch).padding(.horizontal, 24).padding(.vertical, 20)
             }
         }.frame(width: 500, height: 500)
-        .onAppear { screenAccess = CGPreflightScreenCaptureAccess() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            screenAccess = CGPreflightScreenCaptureAccess()
-        }
+        .onAppear { model.checkScreenAccess() }
         .sheet(isPresented: $editSites) { SiteEditor(model: model) }
     }
 }
