@@ -99,7 +99,9 @@ internal sealed partial class Desk
             StaysOpen = true
         };
         anchor.Tag = popup;
-        var delay = new System.Windows.Threading.DispatcherTimer();
+        // Mouse intent should not wait for the background work queue (samples,
+        // roster refreshes and idle layout). Keep the native hover priority.
+        var delay = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input);
         bool pinned = false, hovering = false, closing = false;
         int transition = 0;
         inspect?.Invoke(popup, () => pinned);
