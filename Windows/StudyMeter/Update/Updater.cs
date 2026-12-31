@@ -21,7 +21,9 @@ public static class Updater
     private static int checking;
     private static string Arch => RuntimeInformation.ProcessArchitecture switch
     {
-        Architecture.Arm64 => "arm64", Architecture.X64 => "x64", _ => throw new PlatformNotSupportedException()
+        Architecture.Arm64 => "arm64",
+        Architecture.X64 => "x64",
+        _ => throw new PlatformNotSupportedException()
     };
     private static string Exe => Environment.ProcessPath ?? throw new InvalidDataException();
     private static Version Current => Assembly.GetEntryAssembly()?.GetName().Version ?? throw new InvalidDataException();

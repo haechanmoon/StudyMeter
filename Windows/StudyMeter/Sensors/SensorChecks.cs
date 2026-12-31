@@ -32,91 +32,91 @@ public static class SensorChecks
         state.Session(1);
         Check(!state.Suspended, "session restored");
         // Independent sleep/display/lock causes can be restored in any order.
-        foreach (var first in new[]{0,1,2})
-        foreach (var second in new[]{0,1,2}.Where(x => x != first))
-        foreach (var resume in new[]{6,7,18})
-        {
-            int third = 3-first-second;
-            var s = new DesktopPause();
-            s.Session(7);
-            s.Power(4);
-            s.Display(0);
-            foreach (int action in new[]{first,second,third})
-            {
-                if (action == 0) s.Session(8);
-                if (action == 1) s.Power(resume);
-                if (action == 2) s.Display(1);
-                Check(s.Suspended == (action != third), "independent resume conditions");
-            }
-        }
-        foreach (uint idleMs in new uint[]{0, 1, 59999, 60000, 60001, 179999, 180000, 180001, 5600000})
-        foreach (uint now in new uint[]{0,1000,60000,190000,2300000,uint.MaxValue-30,uint.MaxValue})
-            Check(DesktopForeground.IdleFor(now,unchecked(now-idleMs)) == idleMs/1000d,"idle counter wrap");
+        foreach (var first in new[] { 0, 1, 2 })
+            foreach (var second in new[] { 0, 1, 2 }.Where(x => x != first))
+                foreach (var resume in new[] { 6, 7, 18 })
+                {
+                    int third = 3 - first - second;
+                    var s = new DesktopPause();
+                    s.Session(7);
+                    s.Power(4);
+                    s.Display(0);
+                    foreach (int action in new[] { first, second, third })
+                    {
+                        if (action == 0) s.Session(8);
+                        if (action == 1) s.Power(resume);
+                        if (action == 2) s.Display(1);
+                        Check(s.Suspended == (action != third), "independent resume conditions");
+                    }
+                }
+        foreach (uint idleMs in new uint[] { 0, 1, 59999, 60000, 60001, 179999, 180000, 180001, 5600000 })
+            foreach (uint now in new uint[] { 0, 1000, 60000, 190000, 2300000, uint.MaxValue - 30, uint.MaxValue })
+                Check(DesktopForeground.IdleFor(now, unchecked(now - idleMs)) == idleMs / 1000d, "idle counter wrap");
 
         string[] hosts = ["codetree.ai","www.acmicpc.net","login.uricpa.com","youtube.com",
             "chat.openai.com","chatgpt.com","www.chatgpt.com","chatgpt.com.other.net","uricpa.com.example.org","noturicpa.com"];
-        foreach (var prefix in new[]{"http://","https://",""})
-        foreach (var host in hosts)
-        foreach (var path in new[]{"/","/docs?q=private","/c/abcdef-123456","/g/g-room/c/c-234?x=1#y"})
-        {
-            var parsed = WindowProbe.Parse(prefix+host+path,"점근 표기법 - Google Chrome");
-            bool conversation = prefix!="http://" && (host is "chatgpt.com" or "www.chatgpt.com" or "chat.openai.com") && path.Contains("/c/");
-            Check(parsed.Domain == host && parsed.ToString() == host, "only hostname retained");
-            Check(parsed.Title == (conversation ? "점근 표기법" : null), "only chat conversation has title");
-            Check(WindowProbe.Academy(parsed.Domain) == (host == "login.uricpa.com"), "lecture requires host boundary");
-        }
+        foreach (var prefix in new[] { "http://", "https://", "" })
+            foreach (var host in hosts)
+                foreach (var path in new[] { "/", "/docs?q=private", "/c/abcdef-123456", "/g/g-room/c/c-234?x=1#y" })
+                {
+                    var parsed = WindowProbe.Parse(prefix + host + path, "점근 표기법 - Google Chrome");
+                    bool conversation = prefix != "http://" && (host is "chatgpt.com" or "www.chatgpt.com" or "chat.openai.com") && path.Contains("/c/");
+                    Check(parsed.Domain == host && parsed.ToString() == host, "only hostname retained");
+                    Check(parsed.Title == (conversation ? "점근 표기법" : null), "only chat conversation has title");
+                    Check(WindowProbe.Academy(parsed.Domain) == (host == "login.uricpa.com"), "lecture requires host boundary");
+                }
         foreach (string other in new[]{"file:///C:/documents/a","chrome://history","edge://settings","http://localhost",
                      "http://user:pw@chatgpt.com","https://@chatgpt.com","http://localhost:5000","C:\\Downloads\\file",
                      "https://127.0.0.1","about:blank","data:text/html,sample","https://","Search phrase","\\share\\doc",
                      "chatgpt.com\\path","http://a.example:999999","", "abc.com\n/c/fake"})
-            Check(WindowProbe.Parse(other,"비밀").Domain == "", "unusable address");
-        foreach (string mode in new[]{"InPrivate","Incognito","시크릿 모드","无痕","シークレット","Guest mode"})
-            Check(WindowProbe.Parse("https://chatgpt.com/c/abc",mode+" - title").Domain == "", "private mode");
-        Check(WindowProbe.Parse("chatgpt.com/c/abc","chatgpt.com/c/abc").Title == null,"URL is not a title");
-        foreach(string path in new[]{":8080/c/abcd",":444/c/abcd","/g/other/c/abc","/g/g-/c/abc",
+            Check(WindowProbe.Parse(other, "비밀").Domain == "", "unusable address");
+        foreach (string mode in new[] { "InPrivate", "Incognito", "시크릿 모드", "无痕", "シークレット", "Guest mode" })
+            Check(WindowProbe.Parse("https://chatgpt.com/c/abc", mode + " - title").Domain == "", "private mode");
+        Check(WindowProbe.Parse("chatgpt.com/c/abc", "chatgpt.com/c/abc").Title == null, "URL is not a title");
+        foreach (string path in new[]{":8080/c/abcd",":444/c/abcd","/g/other/c/abc","/g/g-/c/abc",
             "/share/abc","/?url=/c/abc","/#/c/abc","/c/a%2Fb","/%63/abc","/g/../c/abc","/c/-","/c/_","/c/abc/other"})
-            Check(WindowProbe.Parse("https://chatgpt.com"+path,"제목").Title == null,"reject ambiguous conversation routes");
-        Check(WindowProbe.Parse("https://chatgpt.com:443/g/g-ab_cd/c/xx_12","제목").Title=="제목","secure route");
-        Check(WindowProbe.Parse("chatgpt.com/c/abc","메모 — Microsoft Edge").Title == "메모","Edge heading");
-        Check(WindowProbe.Parse("chatgpt.com/c/abc","메모 — 프로필 — Microsoft Edge").Title == "메모","Edge profile");
-        Check(WindowProbe.BrowserSession("Chrome","chrome") && !WindowProbe.BrowserSession("Chrome","msedge"), "Chrome media");
-        Check(WindowProbe.BrowserSession("Microsoft.MicrosoftEdge","msedge") &&
-             !WindowProbe.BrowserSession("AnotherBrowser","msedge"), "Edge media");
-        foreach (var id in new[]{"Chrome","Chrome.exe","Google.Chrome.Default","Chrome.123456"})
-            Check(WindowProbe.BrowserSession(id,"chrome") && !WindowProbe.BrowserSession(id,"msedge"),"Chrome variants");
-        foreach (var id in new[]{"msedge","MSEdge.EXE","Microsoft.MicrosoftEdge.Stable","Microsoft.MicrosoftEdge_1!App"})
-            Check(WindowProbe.BrowserSession(id,"msedge") && !WindowProbe.BrowserSession(id,"chrome"),"Edge variants");
-        foreach (var id in new[]{"FakeGoogle.Chrome.Video","Microsoft.MicrosoftEdgeWebView","ChromePlayer","chrome-x","not-msedge",""})
-            Check(!WindowProbe.BrowserSession(id,"msedge") && !WindowProbe.BrowserSession(id,"chrome"),"unrelated media sources");
+            Check(WindowProbe.Parse("https://chatgpt.com" + path, "제목").Title == null, "reject ambiguous conversation routes");
+        Check(WindowProbe.Parse("https://chatgpt.com:443/g/g-ab_cd/c/xx_12", "제목").Title == "제목", "secure route");
+        Check(WindowProbe.Parse("chatgpt.com/c/abc", "메모 — Microsoft Edge").Title == "메모", "Edge heading");
+        Check(WindowProbe.Parse("chatgpt.com/c/abc", "메모 — 프로필 — Microsoft Edge").Title == "메모", "Edge profile");
+        Check(WindowProbe.BrowserSession("Chrome", "chrome") && !WindowProbe.BrowserSession("Chrome", "msedge"), "Chrome media");
+        Check(WindowProbe.BrowserSession("Microsoft.MicrosoftEdge", "msedge") &&
+             !WindowProbe.BrowserSession("AnotherBrowser", "msedge"), "Edge media");
+        foreach (var id in new[] { "Chrome", "Chrome.exe", "Google.Chrome.Default", "Chrome.123456" })
+            Check(WindowProbe.BrowserSession(id, "chrome") && !WindowProbe.BrowserSession(id, "msedge"), "Chrome variants");
+        foreach (var id in new[] { "msedge", "MSEdge.EXE", "Microsoft.MicrosoftEdge.Stable", "Microsoft.MicrosoftEdge_1!App" })
+            Check(WindowProbe.BrowserSession(id, "msedge") && !WindowProbe.BrowserSession(id, "chrome"), "Edge variants");
+        foreach (var id in new[] { "FakeGoogle.Chrome.Video", "Microsoft.MicrosoftEdgeWebView", "ChromePlayer", "chrome-x", "not-msedge", "" })
+            Check(!WindowProbe.BrowserSession(id, "msedge") && !WindowProbe.BrowserSession(id, "chrome"), "unrelated media sources");
         foreach (var id in new[]{"1password","bitwarden","keepass","keepassxc","lastpass","authenticator","credentialuibroker",
                     "logonui","lockapp","consent","outlook","thunderbird","olk","mail","studymeter"})
-            Check(WindowProbe.Name(id).Length==0,"skip sensitive and own apps");
-        foreach (var (id,name) in new[]{("windowsterminal","Windows Terminal"),("pwsh","PowerShell"),("chatgpt","ChatGPT"),
+            Check(WindowProbe.Name(id).Length == 0, "skip sensitive and own apps");
+        foreach (var (id, name) in new[]{("windowsterminal","Windows Terminal"),("pwsh","PowerShell"),("chatgpt","ChatGPT"),
                     ("goodnotesapp","Goodnotes"),("idea64","IntelliJ IDEA"),("code","Visual Studio Code"),("msedge","Microsoft Edge"),
                     ("chrome","Google Chrome"),("slack","Slack"),("kakaotalk","KakaoTalk")})
-            Check(WindowProbe.Name(id)==name,"native application title mapping");
+            Check(WindowProbe.Name(id) == name, "native application title mapping");
         foreach (var app in new[]{"chrome","msedge","msedgewebview2","chatgpt","goodnotes","1password","bitwarden","signal",
             "kakaotalk","discord","explorer","slack","olk","terminal","firefox","mstsc","keepassxc","authenticator","logonui",""})
             Check(!ForegroundOcr.Eligible(app), "no OCR on protected app");
         Check(ForegroundOcr.Eligible("notepad"), "ordinary unknown app may be eligible");
-        foreach (int used in new[]{int.MinValue,-1,0,1,4095,4096,4097,int.MaxValue})
-        foreach (bool visible in new[]{true,false})
-        foreach (bool readOnly in new[]{true,false})
-        foreach (bool hidden in new[]{true,false})
-        {
-            int remaining=ForegroundOcr.ReadingLimit(used,visible,readOnly,hidden);
-            if (used<0 || used>=4096 || !visible || !readOnly || hidden)
-                Check(remaining==0,"offscreen, editable, mixed, hidden or over-limit document is never read");
-            else Check(remaining>0 && remaining+used==4096,"bounded visible document");
-        }
-        Check(ForegroundOcr.Size(159,900) == null && ForegroundOcr.Size(int.MaxValue,300) == null, "unsafe window dimensions");
-        foreach (int width in new[]{160,320,800,1280,1920,2560,3440,3840})
-        foreach (int height in new[]{160,600,720,1080,1440,2160})
-        {
-            var size = ForegroundOcr.Size(width,height);
-            Check(size.HasValue && size.Value.Width <= Math.Min(width,1280) && size.Value.Height <= Math.Min(height,1280),
-                  "local OCR bounds");
-        }
+        foreach (int used in new[] { int.MinValue, -1, 0, 1, 4095, 4096, 4097, int.MaxValue })
+            foreach (bool visible in new[] { true, false })
+                foreach (bool readOnly in new[] { true, false })
+                    foreach (bool hidden in new[] { true, false })
+                    {
+                        int remaining = ForegroundOcr.ReadingLimit(used, visible, readOnly, hidden);
+                        if (used < 0 || used >= 4096 || !visible || !readOnly || hidden)
+                            Check(remaining == 0, "offscreen, editable, mixed, hidden or over-limit document is never read");
+                        else Check(remaining > 0 && remaining + used == 4096, "bounded visible document");
+                    }
+        Check(ForegroundOcr.Size(159, 900) == null && ForegroundOcr.Size(int.MaxValue, 300) == null, "unsafe window dimensions");
+        foreach (int width in new[] { 160, 320, 800, 1280, 1920, 2560, 3440, 3840 })
+            foreach (int height in new[] { 160, 600, 720, 1080, 1440, 2160 })
+            {
+                var size = ForegroundOcr.Size(width, height);
+                Check(size.HasValue && size.Value.Width <= Math.Min(width, 1280) && size.Value.Height <= Math.Min(height, 1280),
+                      "local OCR bounds");
+            }
         Console.WriteLine($"PASS {checks} synthetic Windows sensor assertions");
     }
 }

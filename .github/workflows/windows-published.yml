@@ -1,0 +1,42 @@
+name: StudyMeter Windows published beta
+on:
+  push:
+    branches: [windows]
+    paths: ['.github/workflows/windows-published.yml']
+permissions: {}
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+            digest: 3e78319348ba5372be6f4807dcc6d1fd952cc95091e96011fa0224aa69bb2d48
+          - runner: windows-11-arm
+            arch: arm64
+            digest: ce792ddfd2e40c3bfc70104a938bee53070ddf40c5fc2be02ec8bf8bf083575e
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - name: Download as a user, verify pinned digest and run the exact EXE
+        shell: pwsh
+        run: |
+          $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.1"
+          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$name" -o "$name"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download $name" }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $name).Hash
+          if ($hash -ne '${{ matrix.digest }}') { throw "Unexpected digest $hash" }
+          Write-Host "PASS verified SHA256 $hash"
+          $p = Start-Process -FilePath ".\$name" -ArgumentList '--ui-check','shots' -PassThru -NoNewWindow
+          if (!$p.WaitForExit(180000)) { throw 'Timed out' }
+          if (Test-Path shots/failure.txt) { Get-Content shots/failure.txt }
+          if ($p.ExitCode -ne 0 -or !(Test-Path shots/PASS.txt)) { throw "Smoke failed ($($p.ExitCode))" }
+          Get-Content shots/PASS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.arch }}
+          path: shots
+          retention-days: 2

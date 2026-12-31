@@ -11,22 +11,31 @@ internal static class WindowProbe
 {
     internal readonly record struct Page(string Domain, string? Title = null, bool Failed = false)
     {
-        internal static Page NoAccess => new("", Failed:true);
+        internal static Page NoAccess => new("", Failed: true);
         internal static Page Unknown => new("");
         public override string ToString() => Domain;
     }
 
     internal static string Name(string id) => id switch
     {
-        "chrome" => "Google Chrome", "msedge" => "Microsoft Edge",
-        "idea" or "idea64" => "IntelliJ IDEA", "pycharm" or "pycharm64" => "PyCharm",
-        "code" or "code - insiders" => "Visual Studio Code", "devenv" => "Visual Studio",
+        "chrome" => "Google Chrome",
+        "msedge" => "Microsoft Edge",
+        "idea" or "idea64" => "IntelliJ IDEA",
+        "pycharm" or "pycharm64" => "PyCharm",
+        "code" or "code - insiders" => "Visual Studio Code",
+        "devenv" => "Visual Studio",
         "windowsterminal" or "windowsterminalpreview" or "openconsole" or "conhost" => "Windows Terminal",
         "powershell" or "pwsh" or "powershell_ise" => "PowerShell",
-        "cmd" => "Command Prompt", "goodnotes" or "goodnotesapp" => "Goodnotes",
-        "anki" => "Anki", "chatgpt" => "ChatGPT", "codex" => "Codex",
-        "slack" => "Slack", "kakaotalk" => "KakaoTalk", "discord" => "Discord",
-        "msedgewebview2" => "WebView2", "explorer" => "파일 탐색기",
+        "cmd" => "Command Prompt",
+        "goodnotes" or "goodnotesapp" => "Goodnotes",
+        "anki" => "Anki",
+        "chatgpt" => "ChatGPT",
+        "codex" => "Codex",
+        "slack" => "Slack",
+        "kakaotalk" => "KakaoTalk",
+        "discord" => "Discord",
+        "msedgewebview2" => "WebView2",
+        "explorer" => "파일 탐색기",
         "1password" or "keepass" or "keepassxc" or "bitwarden" or "lastpass" or "dashlane" or "nordpass" or
         "authenticator" or "credentialmanager" or "windowssecurity" or "sechealthui" or "outlook" or "olk" or
         "thunderbird" or "mail" or "hxoutlook" => "",
@@ -91,7 +100,7 @@ internal static class WindowProbe
             if (depth >= 12) return;
             for (var item = walker.GetFirstChild(parent); item != null; item = walker.GetNextSibling(item))
             {
-                if (hidden || --remaining < 0 || cancel.IsCancellationRequested || front!=DesktopForeground.Current) return;
+                if (hidden || --remaining < 0 || cancel.IsCancellationRequested || front != DesktopForeground.Current) return;
                 var info = item.Current;
                 var type = info.ControlType;
                 if (type == ControlType.Text && insideBar && PrivateCaption(info.Name))
@@ -147,17 +156,17 @@ internal static class WindowProbe
             url.Scheme != "https" || !url.IsDefaultPort) return new(domain);
         // Use the original encoded path. Uri normalizes "..", escaped route
         // letters and some Unicode hosts, which cannot establish a chat route.
-        int slash = candidate.IndexOf('/',"https://".Length);
+        int slash = candidate.IndexOf('/', "https://".Length);
         if (slash == -1) return new(domain);
         string authority = candidate["https://".Length..slash];
-        if (!authority.Equals(domain,StringComparison.OrdinalIgnoreCase) &&
-            !authority.Equals(domain+":443",StringComparison.OrdinalIgnoreCase)) return new(domain);
-        string route = candidate[slash..].Split('?','#')[0];
+        if (!authority.Equals(domain, StringComparison.OrdinalIgnoreCase) &&
+            !authority.Equals(domain + ":443", StringComparison.OrdinalIgnoreCase)) return new(domain);
+        string route = candidate[slash..].Split('?', '#')[0];
         if (!Regex.IsMatch(route, "^/(?:g/g-[A-Za-z0-9][A-Za-z0-9_-]*/)?c/[A-Za-z0-9][A-Za-z0-9_-]*/?$"))
             return new(domain);
         // The window title can include a profile label. Strip it and the
         // browser suffix before the shared conversation-title sanitizer.
-        var clean = Regex.Replace(windowTitle.Replace("\u200b",""),
+        var clean = Regex.Replace(windowTitle.Replace("\u200b", ""),
             @"\s+[-–—]\s+(?:[^–—-]{1,80}\s+[–—]\s+)?(?:Microsoft Edge|Google Chrome)(?:\s+\(.*\))?$", "").Trim();
         if (clean.Length == 0 || clean == address || clean.Contains("://") ||
             clean.Contains("chatgpt.com/", StringComparison.OrdinalIgnoreCase) ||
@@ -175,8 +184,8 @@ internal static class WindowProbe
             "chrome" => session is "chrome" or "google.chrome" || session.StartsWith("chrome.", StringComparison.Ordinal)
                 || session.StartsWith("google.chrome.", StringComparison.Ordinal),
             "msedge" => session is "msedge" or "microsoft.microsoftedge" || session.StartsWith("msedge.", StringComparison.Ordinal)
-                || session.StartsWith("microsoft.microsoftedge_",StringComparison.Ordinal)
-                || session.StartsWith("microsoft.microsoftedge.",StringComparison.Ordinal),
+                || session.StartsWith("microsoft.microsoftedge_", StringComparison.Ordinal)
+                || session.StartsWith("microsoft.microsoftedge.", StringComparison.Ordinal),
             _ => false
         };
     }

@@ -13,252 +13,261 @@ internal sealed partial class Desk
 {
     void Settings()
     {
-        var host=Dialog("측정 설정",470);
-        host.Content=Scroll(SettingsView(host));
+        var host = Dialog("측정 설정", 470);
+        host.Content = Scroll(SettingsView(host));
         host.ShowDialog();
     }
 
-    static TextBlock SettingNote(string content)=>Txt(content,12.5,false,Muted,true);
-    static FrameworkElement SettingTitle(string glyph,string label)=>
-        Row(Place(Sym(glyph,15,Muted),0,0,8),Txt(label,14,true));
+    static TextBlock SettingNote(string content) => Txt(content, 12.5, false, Muted, true);
+    static FrameworkElement SettingTitle(string glyph, string label) =>
+        Row(Place(Sym(glyph, 15, Muted), 0, 0, 8), Txt(label, 14, true));
 
     FrameworkElement SettingsView(Window host)
     {
-        var intro=Pair(Txt("측정 설정",21,true),Link("완료",host.Close,Accent,14));
-        var startupIssue=Txt("",12.5,false,WarningInk,true);
-        bool? enabled=demo?false:AtLoginEnabled();
-        var startup=Check("로그인할 때 앱 열기",enabled==true,_=>{});
-        startup.IsEnabled=enabled.HasValue;
-        if (!enabled.HasValue) startupIssue.Text="Windows 시작 앱 설정을 확인해 주세요.";
-        startup.Click+=(_,_)=>{
-            bool requested=startup.IsChecked==true;
+        var intro = Pair(Txt("측정 설정", 21, true), Link("완료", host.Close, Accent, 14));
+        var startupIssue = Txt("", 12.5, false, WarningInk, true);
+        bool? enabled = demo ? false : AtLoginEnabled();
+        var startup = Check("로그인할 때 앱 열기", enabled == true, _ => { });
+        startup.IsEnabled = enabled.HasValue;
+        if (!enabled.HasValue) startupIssue.Text = "Windows 시작 앱 설정을 확인해 주세요.";
+        startup.Click += (_, _) =>
+        {
+            bool requested = startup.IsChecked == true;
             if (!demo && !SetAtLogin(requested))
             {
-                startup.IsChecked=AtLoginEnabled()==true;
-                startupIssue.Text="로그인 설정을 바꾸지 못했어요. 앱 위치와 Windows 설정을 확인해 주세요.";
+                startup.IsChecked = AtLoginEnabled() == true;
+                startupIssue.Text = "로그인 설정을 바꾸지 못했어요. 앱 위치와 Windows 설정을 확인해 주세요.";
             }
-            else startupIssue.Text="";
+            else startupIssue.Text = "";
         };
-        var rooms=Pair(SettingTitle("\uE716","스터디방"),
-            Link("닉네임과 공부 시작 알림",()=>{host.Close();RoomPreferences();}));
-        var sites=Pair(SettingTitle("\uE774","Chrome 및 Edge"),
-            Link("사이트 관리",()=>{host.Close();Sites();}));
-        var ocrNote=SettingNote("");
-        void DescribeOcr()=>ocrNote.Text=prefs.Ocr && !OfflineOcr.Available
+        var rooms = Pair(SettingTitle("\uE716", "스터디방"),
+            Link("닉네임과 공부 시작 알림", () => { host.Close(); RoomPreferences(); }));
+        var sites = Pair(SettingTitle("\uE774", "Chrome 및 Edge"),
+            Link("사이트 관리", () => { host.Close(); Sites(); }));
+        var ocrNote = SettingNote("");
+        void DescribeOcr() => ocrNote.Text = prefs.Ocr && !OfflineOcr.Available
             ? OfflineOcr.FallbackMessage
             : "현재 창에서 한국어와 영어를 이 PC에서만 인식해요. 이미지와 글자는 저장하지 않아요.";
         DescribeOcr();
-        var ocr=Check("미분류 앱의 화면 글자 인식",prefs.Ocr,value=>{
-            prefs.Ocr=value;
-            if (sensors!=null) sensors.OcrEnabled=value;
+        var ocr = Check("미분류 앱의 화면 글자 인식", prefs.Ocr, value =>
+        {
+            prefs.Ocr = value;
+            if (sensors != null) sensors.OcrEnabled = value;
             DescribeOcr();
             Save();
         });
-        var cameraControls=Box(null);
+        var cameraControls = Box(null);
         void ShowCamera(bool show)
         {
-            cameraControls.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-            cameraControls.Child=show?CameraSettings(host):null;
+            cameraControls.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            cameraControls.Child = show ? CameraSettings(host) : null;
         }
-        var camera=Check("자리 확인에 카메라 사용",prefs.Camera,value=>{
-            prefs.Camera=value;
-            if (sensors!=null) sensors.CameraEnabled=value;
-            Save();ShowCamera(value);
+        var camera = Check("자리 확인에 카메라 사용", prefs.Camera, value =>
+        {
+            prefs.Camera = value;
+            if (sensors != null) sensors.CameraEnabled = value;
+            Save(); ShowCamera(value);
         });
-        var cameraNote=SettingNote("");
-        void Hint()=>cameraNote.Text=prefs.Camera?"입력이 1분간 없으면 잠깐 얼굴을 확인해요. 영상은 저장하지 않아요.":
+        var cameraNote = SettingNote("");
+        void Hint() => cameraNote.Text = prefs.Camera ? "입력이 1분간 없으면 잠깐 얼굴을 확인해요. 영상은 저장하지 않아요." :
             "입력이 3분간 없으면 자리 비움으로 기록해요.";
-        Hint();ShowCamera(prefs.Camera);
-        camera.Click+=(_,_)=>Hint();
-        host.Closed+=(_,_)=>sensors?.CancelCameraTest();
-        var updates=Check("자동 업데이트",prefs.AutoUpdate,value=>{prefs.AutoUpdate=value;Save();});
-        var check=Link("업데이트 확인",()=>{host.Close();if(!demo)_=Update(true);});
-        var version=typeof(Desk).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+        Hint(); ShowCamera(prefs.Camera);
+        camera.Click += (_, _) => Hint();
+        host.Closed += (_, _) => sensors?.CancelCameraTest();
+        var updates = Check("자동 업데이트", prefs.AutoUpdate, value => { prefs.AutoUpdate = value; Save(); });
+        var check = Link("업데이트 확인", () => { host.Close(); if (!demo) _ = Update(true); });
+        var version = typeof(Desk).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
             .InformationalVersion.Split('+')[0] ?? typeof(Desk).Assembly.GetName().Version?.ToString(3);
-        var about=Pair(Txt("StudyMeter  "+version,12.5,false,Muted),
-            Link("시작 안내",()=>{host.Close();ShowWelcome();}));
-        return Box(Col(intro,Rule(12),
-            startup,startupIssue,rooms,Rule(10),
-            sites,SettingNote("맨 앞에 있는 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."),
-            Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."),0,3),
-            Rule(10),Pair(ocr,Link("오픈소스 안내",OcrNotices,Muted,12.5)),ocrNote,
-            Rule(10),camera,cameraNote,cameraControls,Rule(10),
-            Pair(updates,check),about),Paper,0,22);
+        var about = Pair(Txt("StudyMeter  " + version, 12.5, false, Muted),
+            Link("시작 안내", () => { host.Close(); ShowWelcome(); }));
+        return Box(Col(intro, Rule(12),
+            startup, startupIssue, rooms, Rule(10),
+            sites, SettingNote("맨 앞에 있는 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."),
+            Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."), 0, 3),
+            Rule(10), Pair(ocr, Link("오픈소스 안내", OcrNotices, Muted, 12.5)), ocrNote,
+            Rule(10), camera, cameraNote, cameraControls, Rule(10),
+            Pair(updates, check), about), Paper, 0, 22);
     }
 
     void OcrNotices()
     {
-        using var notices=typeof(Desk).Assembly.GetManifestResourceStream("StudyMeter.Ocr.Notices");
-        if (notices==null) return;
-        using var reader=new StreamReader(notices);
-        Popup("화면 글자 인식 오픈소스 안내",Txt(reader.ReadToEnd(),13,false,Ink,true),600);
+        using var notices = typeof(Desk).Assembly.GetManifestResourceStream("StudyMeter.Ocr.Notices");
+        if (notices == null) return;
+        using var reader = new StreamReader(notices);
+        Popup("화면 글자 인식 오픈소스 안내", Txt(reader.ReadToEnd(), 13, false, Ink, true), 600);
     }
 
     FrameworkElement CameraSettings(Window host)
     {
-        var status=SettingNote(sensors?.CameraStatus??"");
-        var cameraList=Box(null);
-        var selected=Txt("카메라 확인 중…",13,true);
-        var choose=Btn(Pair(selected,Sym("\uE70D",12,Muted)),()=> {
-            cameraList.Visibility=cameraList.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
-        },"카메라 선택",Quiet,34,10,true);
-        cameraList.Visibility=Visibility.Collapsed;
-        choose.IsEnabled=false;
-        bool testing=false;
-        var title=Txt("연결 테스트",13,true,Accent);
-        var test=Btn(title,()=>{},"카메라 연결 테스트");
-        test.IsEnabled=false;
-        test.Click+=async(_,_)=>{
-            if(sensors==null) return;
-            if(testing){sensors.CancelCameraTest();return;}
-            testing=true;
-            choose.IsEnabled=false;
-            cameraList.Visibility=Visibility.Collapsed;
-            status.Text="영상을 확인하고 있어요…";
-            title.Text="테스트 취소";
-            try {status.Text=await sensors.TestCameraAsync();}
-            catch (Exception) { status.Text="Windows 카메라 설정과 연결을 확인해 주세요."; }
-            finally { testing=false;title.Text="연결 테스트";choose.IsEnabled=true; }
+        var status = SettingNote(sensors?.CameraStatus ?? "");
+        var cameraList = Box(null);
+        var selected = Txt("카메라 확인 중…", 13, true);
+        var choose = Btn(Pair(selected, Sym("\uE70D", 12, Muted)), () =>
+        {
+            cameraList.Visibility = cameraList.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        }, "카메라 선택", Quiet, 34, 10, true);
+        cameraList.Visibility = Visibility.Collapsed;
+        choose.IsEnabled = false;
+        bool testing = false;
+        var title = Txt("연결 테스트", 13, true, Accent);
+        var test = Btn(title, () => { }, "카메라 연결 테스트");
+        test.IsEnabled = false;
+        test.Click += async (_, _) =>
+        {
+            if (sensors == null) return;
+            if (testing) { sensors.CancelCameraTest(); return; }
+            testing = true;
+            choose.IsEnabled = false;
+            cameraList.Visibility = Visibility.Collapsed;
+            status.Text = "영상을 확인하고 있어요…";
+            title.Text = "테스트 취소";
+            try { status.Text = await sensors.TestCameraAsync(); }
+            catch (Exception) { status.Text = "Windows 카메라 설정과 연결을 확인해 주세요."; }
+            finally { testing = false; title.Text = "연결 테스트"; choose.IsEnabled = true; }
         };
         async Task ReadCameras()
         {
-            if (testing || sensors==null) return;
-            test.IsEnabled=choose.IsEnabled=false;
-            cameraList.Visibility=Visibility.Collapsed;
-            selected.Text="카메라 확인 중…";
-            var cameras=await sensors.CamerasAsync();
+            if (testing || sensors == null) return;
+            test.IsEnabled = choose.IsEnabled = false;
+            cameraList.Visibility = Visibility.Collapsed;
+            selected.Text = "카메라 확인 중…";
+            var cameras = await sensors.CamerasAsync();
             if (!prefs.Camera || !host.IsVisible || !selected.IsLoaded) return;
-            string Label(string? id)=>string.IsNullOrEmpty(id)?"기본 카메라":
-                cameras.FirstOrDefault(c=>c.Id==id)?.Name??"선택한 카메라 연결 끊김";
+            string Label(string? id) => string.IsNullOrEmpty(id) ? "기본 카메라" :
+                cameras.FirstOrDefault(c => c.Id == id)?.Name ?? "선택한 카메라 연결 끊김";
             void RefreshSelection()
             {
-                selected.Text=cameras.Count==0?"연결된 카메라 없음":Label(prefs.Device);
-                choose.ToolTip=selected.Text;
-                choose.IsEnabled=cameras.Count>0;
-                test.IsEnabled=cameras.Count>0 &&
-                    (string.IsNullOrEmpty(prefs.Device)||cameras.Any(c=>c.Id==prefs.Device));
+                selected.Text = cameras.Count == 0 ? "연결된 카메라 없음" : Label(prefs.Device);
+                choose.ToolTip = selected.Text;
+                choose.IsEnabled = cameras.Count > 0;
+                test.IsEnabled = cameras.Count > 0 &&
+                    (string.IsNullOrEmpty(prefs.Device) || cameras.Any(c => c.Id == prefs.Device));
             }
-            var list=Col();
-            foreach (var id in cameras.Select(c=>(string?)c.Id).Prepend(null))
+            var list = Col();
+            foreach (var id in cameras.Select(c => (string?)c.Id).Prepend(null))
             {
-                var label=Label(id);
-                list.Children.Add(Btn(Txt(label,13),()=>{
-                    prefs.Device=id;
-                    if (sensors!=null) sensors.CameraId=id;
-                    Save();RefreshSelection();cameraList.Visibility=Visibility.Collapsed;
-                    status.Text="";
-                },label,null,32,8,true));
+                var label = Label(id);
+                list.Children.Add(Btn(Txt(label, 13), () =>
+                {
+                    prefs.Device = id;
+                    if (sensors != null) sensors.CameraId = id;
+                    Save(); RefreshSelection(); cameraList.Visibility = Visibility.Collapsed;
+                    status.Text = "";
+                }, label, null, 32, 8, true));
             }
-            cameraList.Child=Scroll(list,128);
+            cameraList.Child = Scroll(list, 128);
             RefreshSelection();
         }
-        var reload=IconBtn("\uE72C","카메라 다시 찾기",()=>_=ReadCameras(),13);
-        var permission=Link("Windows 카메라 설정",()=>OpenPrivacyPage(true,status),Muted,12.5);
-        var body=Col(Place(Pair(choose,Row(reload,test),5),0,9),cameraList,Pair(status,permission));
-        body.Loaded+=(_,_)=>_=ReadCameras();
+        var reload = IconBtn("\uE72C", "카메라 다시 찾기", () => _ = ReadCameras(), 13);
+        var permission = Link("Windows 카메라 설정", () => OpenPrivacyPage(true, status), Muted, 12.5);
+        var body = Col(Place(Pair(choose, Row(reload, test), 5), 0, 9), cameraList, Pair(status, permission));
+        body.Loaded += (_, _) => _ = ReadCameras();
         return body;
     }
 
     void RoomPreferences()
     {
-        var host=Dialog("스터디방 설정",436);
-        host.Content=Scroll(RoomPreferencesView(host));
+        var host = Dialog("스터디방 설정", 436);
+        host.Content = Scroll(RoomPreferencesView(host));
         host.ShowDialog();
     }
 
     FrameworkElement RoomPreferencesView(Window host)
     {
-        var heading=Pair(Txt("스터디방 설정",20,true),Link("완료",host.Close));
-        var view=Col(heading,Rule(12));
-        var roster=Roster;
-        if(roster.Rooms.Count>0)
+        var heading = Pair(Txt("스터디방 설정", 20, true), Link("완료", host.Close));
+        var view = Col(heading, Rule(12));
+        var roster = Roster;
+        if (roster.Rooms.Count > 0)
         {
-            var name=Entry(roster.Name,40);
-            AutomationProperties.SetName(name,"닉네임");
-            var feedback=SettingNote("");
-            var apply=Cmd("저장",()=>{});
-            apply.IsEnabled=false;
-            name.TextChanged+=(_,_)=>apply.IsEnabled=name.Text.Trim().Length>0 && name.Text.Trim()!=Roster.Name;
-            apply.Click+=async(_,_)=>{
-                if(cloud==null)return;
-                name.IsEnabled=apply.IsEnabled=false;
-                feedback.Text="저장 중…";
-                try {await cloud.RenameAsync(name.Text);name.Text=Roster.Name;feedback.Text="모든 스터디방에서 이름을 바꿨어요.";}
-                catch(Exception ex){feedback.Text=ErrorText(ex);}
-                finally {name.IsEnabled=true;apply.IsEnabled=name.Text.Trim().Length>0 && name.Text.Trim()!=Roster.Name;}
+            var name = Entry(roster.Name, 40);
+            AutomationProperties.SetName(name, "닉네임");
+            var feedback = SettingNote("");
+            var apply = Cmd("저장", () => { });
+            apply.IsEnabled = false;
+            name.TextChanged += (_, _) => apply.IsEnabled = name.Text.Trim().Length > 0 && name.Text.Trim() != Roster.Name;
+            apply.Click += async (_, _) =>
+            {
+                if (cloud == null) return;
+                name.IsEnabled = apply.IsEnabled = false;
+                feedback.Text = "저장 중…";
+                try { await cloud.RenameAsync(name.Text); name.Text = Roster.Name; feedback.Text = "모든 스터디방에서 이름을 바꿨어요."; }
+                catch (Exception ex) { feedback.Text = ErrorText(ex); }
+                finally { name.IsEnabled = true; apply.IsEnabled = name.Text.Trim().Length > 0 && name.Text.Trim() != Roster.Name; }
             };
-            view.Children.Add(Col(Txt("닉네임",14,true),Place(Pair(name,apply),0,8),feedback,Rule(14)));
+            view.Children.Add(Col(Txt("닉네임", 14, true), Place(Pair(name, apply), 0, 8), feedback, Rule(14)));
         }
-        var peers=Col();
-        foreach (var peer in roster.Members.OrderBy(p=>p.Name,StringComparer.Create(Korean,true)))
+        var peers = Col();
+        foreach (var peer in roster.Members.OrderBy(p => p.Name, StringComparer.Create(Korean, true)))
         {
-            var enabled=Check(peer.Name,prefs.Alerts.Contains(peer.Id),on=>{
-                if(on)prefs.Alerts.Add(peer.Id);
+            var enabled = Check(peer.Name, prefs.Alerts.Contains(peer.Id), on =>
+            {
+                if (on) prefs.Alerts.Add(peer.Id);
                 else prefs.Alerts.Remove(peer.Id);
                 Save();
             });
-            enabled.MaxWidth=200;
-            enabled.ToolTip="같은 멤버의 공부 시작은 1시간에 한 번까지 알려요.";
-            var groups=Txt(string.Join(", ",roster.Rooms.Where(r=>r.Ids.Contains(peer.Id)).Select(r=>r.Name)),12,false,Muted);
-            groups.HorizontalAlignment=HorizontalAlignment.Right;
-            groups.ToolTip=groups.Text;
-            peers.Children.Add(Pair(enabled,groups,12,true));
+            enabled.MaxWidth = 200;
+            enabled.ToolTip = "같은 멤버의 공부 시작은 1시간에 한 번까지 알려요.";
+            var groups = Txt(string.Join(", ", roster.Rooms.Where(r => r.Ids.Contains(peer.Id)).Select(r => r.Name)), 12, false, Muted);
+            groups.HorizontalAlignment = HorizontalAlignment.Right;
+            groups.ToolTip = groups.Text;
+            peers.Children.Add(Pair(enabled, groups, 12, true));
         }
-        var status=SettingNote("");
-        var tryAlert=Link("테스트 알림",()=>{
-            if(demo||tray==null)return;
-            tray.ShowBalloonTip(5000,"StudyMeter","이 PC에서만 보낸 공부 시작 테스트 알림이에요.",System.Windows.Forms.ToolTipIcon.None);
-            status.Text="배너가 보이지 않으면 Windows 알림 설정과 방해 금지를 확인해 주세요.";
+        var status = SettingNote("");
+        var tryAlert = Link("테스트 알림", () =>
+        {
+            if (demo || tray == null) return;
+            tray.ShowBalloonTip(5000, "StudyMeter", "이 PC에서만 보낸 공부 시작 테스트 알림이에요.", System.Windows.Forms.ToolTipIcon.None);
+            status.Text = "배너가 보이지 않으면 Windows 알림 설정과 방해 금지를 확인해 주세요.";
         });
-        var notificationSettings=Link("Windows 알림 설정",()=>OpenPrivacyPage(false,status),Muted);
-        tryAlert.HorizontalAlignment=HorizontalAlignment.Left;
-        view.Children.Add(Col(SettingTitle("\uE7ED","공부 시작 알림"),
-            Place(SettingNote(roster.Members.Count>0?"내가 공부 중이 아닐 때만 알려요.":"스터디방에 다른 멤버가 생기면 알림을 받을 사람을 고를 수 있어요."),0,6,0,8),
-            Scroll(peers,168),Rule(10),Pair(tryAlert,notificationSettings),status));
-        return Box(view,Paper,0,22);
+        var notificationSettings = Link("Windows 알림 설정", () => OpenPrivacyPage(false, status), Muted);
+        tryAlert.HorizontalAlignment = HorizontalAlignment.Left;
+        view.Children.Add(Col(SettingTitle("\uE7ED", "공부 시작 알림"),
+            Place(SettingNote(roster.Members.Count > 0 ? "내가 공부 중이 아닐 때만 알려요." : "스터디방에 다른 멤버가 생기면 알림을 받을 사람을 고를 수 있어요."), 0, 6, 0, 8),
+            Scroll(peers, 168), Rule(10), Pair(tryAlert, notificationSettings), status));
+        return Box(view, Paper, 0, 22);
     }
 
-    void OpenPrivacyPage(bool camera,TextBlock status)
+    void OpenPrivacyPage(bool camera, TextBlock status)
     {
-        if(demo)return;
-        try { Process.Start(new ProcessStartInfo(camera?"ms-settings:privacy-webcam":"ms-settings:notifications"){UseShellExecute=true}); }
-        catch(Exception) {status.Text="Windows 설정에서 "+(camera?"카메라":"알림")+" 항목을 열어 주세요.";}
+        if (demo) return;
+        try { Process.Start(new ProcessStartInfo(camera ? "ms-settings:privacy-webcam" : "ms-settings:notifications") { UseShellExecute = true }); }
+        catch (Exception) { status.Text = "Windows 설정에서 " + (camera ? "카메라" : "알림") + " 항목을 열어 주세요."; }
     }
 
     // This user only. Never request elevation or modify startup without a click.
-    const string LoginKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string LoginValue="StudyMeter.Windows";
+    const string LoginKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string LoginValue = "StudyMeter.Windows";
     static string? LoginCommand()
     {
-        string? file=Environment.ProcessPath;
-        if (file==null || file.Contains('"') || !file.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) ||
-            Path.GetFileNameWithoutExtension(file).Equals("dotnet",StringComparison.OrdinalIgnoreCase)) return null;
-        string argument="\""+file+"\" --background";
-        return argument.Length<260?argument:null;
+        string? file = Environment.ProcessPath;
+        if (file == null || file.Contains('"') || !file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileNameWithoutExtension(file).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) return null;
+        string argument = "\"" + file + "\" --background";
+        return argument.Length < 260 ? argument : null;
     }
     static bool? AtLoginEnabled()
     {
-        var command=LoginCommand();
-        if (command==null) return null;
+        var command = LoginCommand();
+        if (command == null) return null;
         try
         {
-            using var key=Registry.CurrentUser.OpenSubKey(LoginKey);
-            return string.Equals(key?.GetValue(LoginValue) as string,command,StringComparison.OrdinalIgnoreCase);
+            using var key = Registry.CurrentUser.OpenSubKey(LoginKey);
+            return string.Equals(key?.GetValue(LoginValue) as string, command, StringComparison.OrdinalIgnoreCase);
         }
-        catch(Exception){return null;}
+        catch (Exception) { return null; }
     }
     static bool SetAtLogin(bool on)
     {
-        var command=LoginCommand();
-        if(command==null)return false;
+        var command = LoginCommand();
+        if (command == null) return false;
         try
         {
-            using var key=Registry.CurrentUser.CreateSubKey(LoginKey);
-            if (on) key.SetValue(LoginValue,command,RegistryValueKind.String);
-            else if(string.Equals(key.GetValue(LoginValue) as string,command,StringComparison.OrdinalIgnoreCase))
-                key.DeleteValue(LoginValue,false);
-            return AtLoginEnabled()==on;
+            using var key = Registry.CurrentUser.CreateSubKey(LoginKey);
+            if (on) key.SetValue(LoginValue, command, RegistryValueKind.String);
+            else if (string.Equals(key.GetValue(LoginValue) as string, command, StringComparison.OrdinalIgnoreCase))
+                key.DeleteValue(LoginValue, false);
+            return AtLoginEnabled() == on;
         }
-        catch(Exception){return false;}
+        catch (Exception) { return false; }
     }
 }

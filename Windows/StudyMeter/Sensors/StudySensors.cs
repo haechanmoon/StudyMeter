@@ -25,8 +25,8 @@ public sealed class StudySensors : IDisposable
 
     public event Action<StudySample?>? Changed;
     internal bool DesktopSuspended => desktop.Pause.Suspended;
-    public Func<string,string,bool>? ShouldOcr { get; set; }
-    public Func<string,bool>? AllowChatTitle { get; set; }
+    public Func<string, string, bool>? ShouldOcr { get; set; }
+    public Func<string, bool>? AllowChatTitle { get; set; }
     public string? CameraStatus { get; private set; }
     public DateTimeOffset? CameraCheckedAt { get; private set; }
     public string? Warning => cameraWarning ?? (browserErrors >= 3 ? "브라우저의 주소 표시줄을 확인할 수 없어요." : ocrWarning);
@@ -55,8 +55,8 @@ public sealed class StudySensors : IDisposable
     public StudySensors(Window window)
     {
         desktop = new DesktopState(window, SystemChanged);
-        timer = new DispatcherTimer(DispatcherPriority.Background,window.Dispatcher)
-            { Interval = TimeSpan.FromMilliseconds(200) };
+        timer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher)
+        { Interval = TimeSpan.FromMilliseconds(200) };
         timer.Tick += Tick;
     }
 
@@ -146,7 +146,7 @@ public sealed class StudySensors : IDisposable
         {
             await cameraGate.WaitAsync(scope.Token);
             PresenceProbe.Result result;
-            try { result = await PresenceProbe.CheckAsync(cameraId,Allowed,scope.Token); }
+            try { result = await PresenceProbe.CheckAsync(cameraId, Allowed, scope.Token); }
             finally { cameraGate.Release(); }
             if (!Allowed() || cameraScope != scope) return interrupted;
             CameraCheckedAt = DateTimeOffset.Now;
@@ -193,12 +193,12 @@ public sealed class StudySensors : IDisposable
         // A quick switch from one study app to another should neither reset
         // the current run nor publish a spurious offline/online transition.
         // Allow two short dispatcher ticks, never a whole hung browser call.
-        if (!switched && waitingForPage != 0 && now-waitingForPage >= 400)
+        if (!switched && waitingForPage != 0 && now - waitingForPage >= 400)
         {
             waitingForPage = 0;
             Changed?.Invoke(null);
         }
-        if (!switched && lastSample != 0 && now-lastSample < 2000) return;
+        if (!switched && lastSample != 0 && now - lastSample < 2000) return;
         if (!desktop.Accessible) front = default;
         switched = front != foreground;
         if (switched)
@@ -225,7 +225,7 @@ public sealed class StudySensors : IDisposable
             if (!manualCamera && (cameraScope != null || present.HasValue)) CancelCamera();
             present = null;
         }
-        else if (cameraEnabled && cameraScope == null && (lastCamera == 0 || now-lastCamera >= 60000))
+        else if (cameraEnabled && cameraScope == null && (lastCamera == 0 || now - lastCamera >= 60000))
         {
             lastCamera = now;
             _ = CameraAsync(false);
@@ -244,7 +244,7 @@ public sealed class StudySensors : IDisposable
         {
             if (switched) waitingForPage = now;
             if (browserProbe == null || browserProbe.IsCompleted)
-                browserProbe = ReadAsync(front,appId,generation,idle,windowScope.Token);
+                browserProbe = ReadAsync(front, appId, generation, idle, windowScope.Token);
             else if (waitingForPage != 0)
                 lastSample = 0; // Previous window is still releasing its UIA provider.
             else
@@ -256,20 +256,20 @@ public sealed class StudySensors : IDisposable
             }
             return;
         }
-        bool scan = !away && ocrEnabled && ForegroundOcr.Eligible(appId) && ShouldOcr?.Invoke(app,appId) == true;
+        bool scan = !away && ocrEnabled && ForegroundOcr.Eligible(appId) && ShouldOcr?.Invoke(app, appId) == true;
         if (!scan) recognized = false;
         Publish();
-        if (scan && (ocrProbe == null || ocrProbe.IsCompleted) && (lastOcr == 0 || now-lastOcr >= 60000))
+        if (scan && (ocrProbe == null || ocrProbe.IsCompleted) && (lastOcr == 0 || now - lastOcr >= 60000))
         {
             lastOcr = now;
-            ocrProbe = ScanAsync(front,appId,generation,windowScope.Token);
+            ocrProbe = ScanAsync(front, appId, generation, windowScope.Token);
         }
     }
 
     bool Active(long epoch, DesktopForeground front) =>
         running && !disposed && epoch == generation && !desktop.Pause.Suspended && front.IsCurrent;
 
-    async Task ReadAsync(DesktopForeground front,string id,long epoch,double idle,CancellationToken stop)
+    async Task ReadAsync(DesktopForeground front, string id, long epoch, double idle, CancellationToken stop)
     {
         WindowProbe.Page read;
         bool video = false;
@@ -278,17 +278,17 @@ public sealed class StudySensors : IDisposable
         try
         {
             read = await Task.Run(() => id == "chatgpt"
-                ? new WindowProbe.Page("",WindowProbe.ChatAppTitle(front))
-                : WindowProbe.ReadPage(front,timeout.Token),timeout.Token);
+                ? new WindowProbe.Page("", WindowProbe.ChatAppTitle(front))
+                : WindowProbe.ReadPage(front, timeout.Token), timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             if (id != "chatgpt" && !cameraEnabled && idle >= 180 && WindowProbe.Academy(read.Domain))
             {
-                try { video = await WindowProbe.LecturePlayingAsync(id,timeout.Token); }
+                try { video = await WindowProbe.LecturePlayingAsync(id, timeout.Token); }
                 catch (Exception) { video = false; }
             }
         }
         catch (Exception) { read = WindowProbe.Page.NoAccess; }
-        if (!Active(epoch,front)) return;
+        if (!Active(epoch, front)) return;
         waitingForPage = 0;
         browserErrors = read.Failed && id != "chatgpt" ? browserErrors + 1 : 0;
         page = read;
@@ -296,25 +296,25 @@ public sealed class StudySensors : IDisposable
         Publish();
     }
 
-    async Task ScanAsync(DesktopForeground front,string id,long epoch,CancellationToken stop)
+    async Task ScanAsync(DesktopForeground front, string id, long epoch, CancellationToken stop)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(TimeSpan.FromSeconds(6));
         bool found;
-        try { found = await Task.Run(() => ForegroundOcr.RecognizesAsync(front,id,limit.Token),limit.Token); }
+        try { found = await Task.Run(() => ForegroundOcr.RecognizesAsync(front, id, limit.Token), limit.Token); }
         catch (OperationCanceledException) { return; }
         catch (Exception)
         {
-            if (Active(epoch,front))
+            if (Active(epoch, front))
             {
                 recognized = false;
                 ocrWarning = "Windows의 텍스트 인식 언어와 지원 여부를 확인해 주세요.";
             }
             return;
         }
-        if (!Active(epoch,front) || !ocrEnabled || limit.IsCancellationRequested) return;
+        if (!Active(epoch, front) || !ocrEnabled || limit.IsCancellationRequested) return;
         ocrWarning = OfflineOcr.Available ? null : OfflineOcr.FallbackMessage;
-        recognized = found && ShouldOcr?.Invoke(app,appId) == true;
+        recognized = found && ShouldOcr?.Invoke(app, appId) == true;
         Publish();
     }
 

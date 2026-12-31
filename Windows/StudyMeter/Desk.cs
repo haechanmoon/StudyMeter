@@ -22,236 +22,259 @@ internal sealed partial class Desk : Window
     readonly RoomClient? cloud;
     readonly bool demo;
     StudySensors? sensors;
-    readonly DispatcherTimer minuteTimer = new(){Interval=TimeSpan.FromSeconds(10)};
+    readonly DispatcherTimer minuteTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     readonly Grid shell = new();
     readonly Border sideSlot = new(), mainSlot = new();
     RoomState Roster => fixture ?? cloud?.State ?? RoomState.Empty;
     RoomState? fixture;
-    bool compact => ActualWidth<956 || ActualHeight<670;
+    bool compact => ActualWidth < 956 || ActualHeight < 670;
     bool railHidden, weekRanks, leaving, exited, backToWeek;
     int page;
     int? welcome;
     DateOnly day = StudyStore.Today, today = StudyStore.Today;
     DateOnly week = StudyStore.Monday(StudyStore.Today);
-    StudyKind? filter=StudyKind.Study;
+    StudyKind? filter = StudyKind.Study;
     int historyOffset;
     string? menuRoom;
     string? uiWarning;
     string? previousFrame;
-    bool currentStudy => prefs.Running && store.Current is {} active && store.Classify(active)==StudyKind.Study;
-    string CurrentStatus => !prefs.Running ? "측정 꺼짐" : store.Current is {} s ?
-        StudyStore.DisplayName(s.App,s.Domain) + "  " + (currentStudy ? "공부 중":KindLabel(store.Classify(s))) : "측정 대기 중";
+    bool currentStudy => prefs.Running && store.Current is { } active && store.Classify(active) == StudyKind.Study;
+    string CurrentStatus => !prefs.Running ? "측정 꺼짐" : store.Current is { } s ?
+        StudyStore.DisplayName(s.App, s.Domain) + "  " + (currentStudy ? "공부 중" : KindLabel(store.Classify(s))) : "측정 대기 중";
     public bool Ready => prefs.Onboarded;
-    public Desk(string folder,bool demo=false)
+    public Desk(string folder, bool demo = false)
     {
-        this.folder=folder;this.demo=demo;
-        prefs=Preferences.Load(Path.Combine(folder,"settings.json"));
-        if(demo){prefs=new Preferences{Onboarded=true};}
-        if(!Ready)welcome=0;
-        store=new StudyStore(Path.Combine(folder,"History"),Launcher.Protect,Launcher.Read);
-        if(!demo)
+        this.folder = folder; this.demo = demo;
+        prefs = Preferences.Load(Path.Combine(folder, "settings.json"));
+        if (demo) { prefs = new Preferences { Onboarded = true }; }
+        if (!Ready) welcome = 0;
+        store = new StudyStore(Path.Combine(folder, "History"), Launcher.Protect, Launcher.Read);
+        if (!demo)
         {
-            try {cloud=Launcher.Connect(folder);} catch(RoomException ex){uiWarning=ex.Message;}
-            if(cloud!=null){
-                cloud.Changed+=()=> Dispatcher.InvokeAsync(()=>{ if(!leaving){DrawSide();UpdateTray();} });
-                cloud.StudyStarted+=p=>Dispatcher.InvokeAsync(()=>Notify(p));
+            try { cloud = Launcher.Connect(folder); } catch (RoomException ex) { uiWarning = ex.Message; }
+            if (cloud != null)
+            {
+                cloud.Changed += () => Dispatcher.InvokeAsync(() => { if (!leaving) { DrawSide(); UpdateTray(); } });
+                cloud.StudyStarted += p => Dispatcher.InvokeAsync(() => Notify(p));
             }
-            store.Promoted+=p=>Dispatcher.InvokeAsync(()=>{if(!leaving&&IsVisible&&IsActive&&welcome==null)Celebrate(p);});
+            store.Promoted += p => Dispatcher.InvokeAsync(() => { if (!leaving && IsVisible && IsActive && welcome == null) Celebrate(p); });
         }
-        Width=1060;Height=746;MinWidth=820;MinHeight=540;
-        Title="StudyMeter";FontFamily=Face;WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        Icon=new BitmapImage(new Uri("pack://application:,,,/Assets/StudyMeter.ico"));
-        UseLayoutRounding=true;SnapsToDevicePixels=true;
-        WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0,GlassFrameThickness=new Thickness(0),ResizeBorderThickness=new Thickness(6),UseAeroCaptionButtons=false,CornerRadius=new(0)});
-        Content=shell;
-        var resizing=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(110)};
-        resizing.Tick+=(_,_)=>{resizing.Stop();if(!leaving&&IsVisible)Draw();};
-        SizeChanged+=(_,_)=>{if(!demo){resizing.Stop();resizing.Start();}};
-        StateChanged+=(_,_)=>{shell.Margin=new(WindowState==WindowState.Maximized?8:0);};
-        Closing+=(_,args)=>{if(!leaving&&!demo){args.Cancel=true;Hide();}};
-        KeyDown+=(_,e)=>{
-            if(!Ready||welcome!=null)return;
-            if(Keyboard.Modifiers==ModifierKeys.Control){
-                if(e.Key is >=Key.D1 and <=Key.D3)Navigate((int)e.Key-(int)Key.D1);
-                if(e.Key==Key.B){railHidden=!railHidden;Draw();}
-                if(e.Key==Key.OemComma)Settings();
+        Width = 1060; Height = 746; MinWidth = 820; MinHeight = 540;
+        Title = "StudyMeter"; FontFamily = Face; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Icon = new BitmapImage(new Uri("pack://application:,,,/Assets/StudyMeter.ico"));
+        UseLayoutRounding = true; SnapsToDevicePixels = true;
+        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, GlassFrameThickness = new Thickness(0), ResizeBorderThickness = new Thickness(6), UseAeroCaptionButtons = false, CornerRadius = new(0) });
+        Content = shell;
+        var resizing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+        resizing.Tick += (_, _) => { resizing.Stop(); if (!leaving && IsVisible) Draw(); };
+        SizeChanged += (_, _) => { if (!demo) { resizing.Stop(); resizing.Start(); } };
+        StateChanged += (_, _) => { shell.Margin = new(WindowState == WindowState.Maximized ? 8 : 0); };
+        Closing += (_, args) => { if (!leaving && !demo) { args.Cancel = true; Hide(); } };
+        KeyDown += (_, e) =>
+        {
+            if (!Ready || welcome != null) return;
+            if (Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (e.Key is >= Key.D1 and <= Key.D3) Navigate((int)e.Key - (int)Key.D1);
+                if (e.Key == Key.B) { railHidden = !railHidden; Draw(); }
+                if (e.Key == Key.OemComma) Settings();
             }
         };
         Draw();
     }
     public void Begin()
     {
-        if(demo)return;
+        if (demo) return;
         SetupTray();
-        sensors=new StudySensors(this){
-            CameraEnabled=prefs.Camera,CameraId=prefs.Device,OcrEnabled=prefs.Ocr,
-            ShouldOcr=(app,id)=>store.Classify(new StudySample(app,AppId:id))==StudyKind.Unclear,
-            AllowChatTitle=host=>store.Classify(new StudySample("Google Chrome",host))==StudyKind.Study
+        sensors = new StudySensors(this)
+        {
+            CameraEnabled = prefs.Camera,
+            CameraId = prefs.Device,
+            OcrEnabled = prefs.Ocr,
+            ShouldOcr = (app, id) => store.Classify(new StudySample(app, AppId: id)) == StudyKind.Unclear,
+            AllowChatTitle = host => store.Classify(new StudySample("Google Chrome", host)) == StudyKind.Study
         };
-        sensors.Changed+=Observe;
+        sensors.Changed += Observe;
         cloud?.Start();
-        if(Ready && prefs.Running)sensors.Start();
-        minuteTimer.Tick+=(_,_)=>{
-            var d=StudyStore.Today;
-            if(d!=today){ if(day==today)day=d; if(week==StudyStore.Monday(today))week=StudyStore.Monday(d);today=d;Publish();Draw(); }
-            if(Dark!=IsDark()){Dark=IsDark();Draw();}
-            if(prefs.AutoUpdate && Ready && DateTimeOffset.UtcNow-prefs.LastCheck>TimeSpan.FromHours(6)) _=Update(false);
+        if (Ready && prefs.Running) sensors.Start();
+        minuteTimer.Tick += (_, _) =>
+        {
+            var d = StudyStore.Today;
+            if (d != today) { if (day == today) day = d; if (week == StudyStore.Monday(today)) week = StudyStore.Monday(d); today = d; Publish(); Draw(); }
+            if (Dark != IsDark()) { Dark = IsDark(); Draw(); }
+            if (prefs.AutoUpdate && Ready && DateTimeOffset.UtcNow - prefs.LastCheck > TimeSpan.FromHours(6)) _ = Update(false);
         };
         minuteTimer.Start();
-        Publish();UpdateTray();Draw();
+        Publish(); UpdateTray(); Draw();
     }
     void Observe(StudySample? sample)
     {
-        if(exited)return;
-        store.Tick(sample);Publish();UpdateTray();
-        var d=store.Day(StudyStore.Today);
-        string stamp=$"{d.Minutes}/{d.Unclear}/{d.Distract}/{d.Away}/{CurrentStatus}/{sensors?.Warning}/{store.Error}/{d.Activities.Count}";
-        if(previousFrame!=stamp){
-            previousFrame=stamp;
-            if(IsVisible && welcome==null){DrawSide();DrawMain();}
+        if (exited) return;
+        store.Tick(sample); Publish(); UpdateTray();
+        var d = store.Day(StudyStore.Today);
+        string stamp = $"{d.Minutes}/{d.Unclear}/{d.Distract}/{d.Away}/{CurrentStatus}/{sensors?.Warning}/{store.Error}/{d.Activities.Count}";
+        if (previousFrame != stamp)
+        {
+            previousFrame = stamp;
+            if (IsVisible && welcome == null) { DrawSide(); DrawMain(); }
         }
     }
     void Publish()
     {
-        if(cloud==null)return;
-        var d=StudyStore.Today;
-        var stats=store.Day(d);
-        if(stats.Unreadable)return;
+        if (cloud == null) return;
+        var d = StudyStore.Today;
+        var stats = store.Day(d);
+        if (stats.Unreadable) return;
 
-        cloud.Publish(d.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),stats.Minutes,
-            store.WeekMinutes(d),store.Complete?store.Tier.Units:null,
-            currentStudy,store.RunMinutes);
+        cloud.Publish(d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), stats.Minutes,
+            store.WeekMinutes(d), store.Complete ? store.Tier.Units : null,
+            currentStudy, store.RunMinutes);
     }
     void Save()
     {
-        if(demo)return;
-        try{Launcher.Write(Path.Combine(folder,"settings.json"),System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(prefs));}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){uiWarning="설정을 저장할 수 없어요. 폴더 권한을 확인해 주세요.";}
+        if (demo) return;
+        try { Launcher.Write(Path.Combine(folder, "settings.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(prefs)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { uiWarning = "설정을 저장할 수 없어요. 폴더 권한을 확인해 주세요."; }
     }
-    void ToggleMeasurement(bool? start=null)
+    void ToggleMeasurement(bool? start = null)
     {
-        prefs.Running=start??!prefs.Running;
+        prefs.Running = start ?? !prefs.Running;
         Save();
-        if(prefs.Running)sensors?.Start();
-        else {sensors?.Stop();store.Tick(null);store.Flush();}
-        Publish();Draw();UpdateTray();
+        if (prefs.Running) sensors?.Start();
+        else { sensors?.Stop(); store.Tick(null); store.Flush(); }
+        Publish(); Draw(); UpdateTray();
     }
     public void OpenDesk()
     {
-        if(leaving)return;
-        if(!IsVisible)Show();
-        if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
-        Activate();Draw();
+        if (leaving) return;
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate(); Draw();
     }
     public void SaveExit()
     {
-        if(exited)return;
-        leaving=true;exited=true;minuteTimer.Stop();sensors?.Dispose();
-        store.Tick(null);store.Flush();Publish();Save();
+        if (exited) return;
+        leaving = true; exited = true; minuteTimer.Stop(); sensors?.Dispose();
+        store.Tick(null); store.Flush(); Publish(); Save();
         CloseTray();
     }
     async Task Quit()
     {
-        if(leaving)return;
+        if (leaving) return;
         SaveExit();
-        if(cloud!=null){
-            try{await cloud.FlushAsync().WaitAsync(TimeSpan.FromSeconds(3));await cloud.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1));}catch(Exception){}
+        if (cloud != null)
+        {
+            try { await cloud.FlushAsync().WaitAsync(TimeSpan.FromSeconds(3)); await cloud.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)); } catch (Exception) { }
         }
         Application.Current.Shutdown();
     }
     void Navigate(int index)
     {
-        page=index;backToWeek=false;historyOffset=0;day=StudyStore.Today;week=StudyStore.Monday(day);filter=StudyKind.Study;
-        Draw();Fade(mainSlot);
+        page = index; backToWeek = false; historyOffset = 0; day = StudyStore.Today; week = StudyStore.Monday(day); filter = StudyKind.Study;
+        Draw(); Fade(mainSlot);
     }
     void Draw()
     {
-        if(leaving)return;
-        Background=shell.Background=Paper;
-        shell.Children.Clear();shell.ColumnDefinitions.Clear();
-        bool side=!railHidden&&welcome==null;
-        shell.ColumnDefinitions.Add(new(){Width=new(side?Math.Clamp(ActualWidth*.21,188,223):0)});
-        shell.ColumnDefinitions.Add(new(){Width=new(1,GridUnitType.Star)});
-        if(side){DrawSide();shell.Children.Add(sideSlot);}
-        DrawMain();Grid.SetColumn(mainSlot,1);shell.Children.Add(mainSlot);
+        if (leaving) return;
+        Background = shell.Background = Paper;
+        shell.Children.Clear(); shell.ColumnDefinitions.Clear();
+        bool side = !railHidden && welcome == null;
+        shell.ColumnDefinitions.Add(new() { Width = new(side ? Math.Clamp(ActualWidth * .21, 188, 223) : 0) });
+        shell.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        if (side) { DrawSide(); shell.Children.Add(sideSlot); }
+        DrawMain(); Grid.SetColumn(mainSlot, 1); shell.Children.Add(mainSlot);
     }
     void DrawMain()
     {
-        if(welcome is int step){
-            var g=new Grid();g.Children.Add(Welcome(step));
-            if(step is 1 or 2){var skip=Link("건너뛰기",()=>{welcome=3;Draw();},Muted);skip.HorizontalAlignment=HorizontalAlignment.Right;skip.VerticalAlignment=VerticalAlignment.Top;g.Children.Add(Place(skip,0,36,22));}
-            var controls=WindowButtons();controls.HorizontalAlignment=HorizontalAlignment.Right;controls.VerticalAlignment=VerticalAlignment.Top;
-            var strip=Box(controls);strip.Height=34;strip.VerticalAlignment=VerticalAlignment.Top;
-            DragSurface(strip);g.Children.Add(strip);mainSlot.Child=g;return;
+        if (welcome is int step)
+        {
+            var g = new Grid(); g.Children.Add(Welcome(step));
+            if (step is 1 or 2) { var skip = Link("건너뛰기", () => { welcome = 3; Draw(); }, Muted); skip.HorizontalAlignment = HorizontalAlignment.Right; skip.VerticalAlignment = VerticalAlignment.Top; g.Children.Add(Place(skip, 0, 36, 22)); }
+            var controls = WindowButtons(); controls.HorizontalAlignment = HorizontalAlignment.Right; controls.VerticalAlignment = VerticalAlignment.Top;
+            var strip = Box(controls); strip.Height = 34; strip.VerticalAlignment = VerticalAlignment.Top;
+            DragSurface(strip); g.Children.Add(strip); mainSlot.Child = g; return;
         }
-        var grid=new DockPanel();
-        var head=TitleBar();DockPanel.SetDock(head,Dock.Top);grid.Children.Add(head);
-        if((uiWarning??store.Error??sensors?.Warning??Roster.Error) is string warning){
-            var note=Pair(Txt(warning,12,false,Muted,true),Link("설정",Settings),6);
-            Place(note,compact?20:34,0,24,3);DockPanel.SetDock(note,Dock.Top);grid.Children.Add(note);
+        var grid = new DockPanel();
+        var head = TitleBar(); DockPanel.SetDock(head, Dock.Top); grid.Children.Add(head);
+        if ((uiWarning ?? store.Error ?? sensors?.Warning ?? Roster.Error) is string warning)
+        {
+            var note = Pair(Txt(warning, 12, false, Muted, true), Link("설정", Settings), 6);
+            Place(note, compact ? 20 : 34, 0, 24, 3); DockPanel.SetDock(note, Dock.Top); grid.Children.Add(note);
         }
-        var content=page==0?TodayPage():page==1?History():Weekly();
-        grid.Children.Add(Place(content,compact?21:34,0,compact?21:34,compact?18:30));
-        mainSlot.Child=grid;
+        var content = page == 0 ? TodayPage() : page == 1 ? History() : Weekly();
+        grid.Children.Add(Place(content, compact ? 21 : 34, 0, compact ? 21 : 34, compact ? 18 : 30));
+        mainSlot.Child = grid;
     }
     void DrawSide()
     {
-        if(welcome!=null||leaving||railHidden)return;
-        var rail=new DockPanel();
-        var hide=IconBtn("\uE700","접기 (Ctrl+B)",()=>{railHidden=true;Draw();});
-        hide.HorizontalAlignment=HorizontalAlignment.Right;
-        var bar=Box(hide);bar.Height=compact?43:55; DragSurface(bar);
-        var menu=Col(bar);
-        string[] labels=["오늘","일별 기록","주간 통계"],codes=["\uE916","\uE787","\uE9D2"];
-        for(int i=0;i<3;i++){
-            int index=i;
-            menu.Children.Add(Place(Btn(Row(Sym(codes[i],16,page==i?Accent:Ink),Place(Txt(labels[i],compact?13.5:14.5,page==i),13)),()=>Navigate(index),labels[i],
-                page==i?Pick:null,compact?34:38,8,true),0,0,0,3));
+        if (welcome != null || leaving || railHidden) return;
+        var rail = new DockPanel();
+        var hide = IconBtn("\uE700", "접기 (Ctrl+B)", () => { railHidden = true; Draw(); });
+        hide.HorizontalAlignment = HorizontalAlignment.Right;
+        var bar = Box(hide); bar.Height = compact ? 43 : 55; DragSurface(bar);
+        var menu = Col(bar);
+        string[] labels = ["오늘", "일별 기록", "주간 통계"], codes = ["\uE916", "\uE787", "\uE9D2"];
+        for (int i = 0; i < 3; i++)
+        {
+            int index = i;
+            menu.Children.Add(Place(Btn(Row(Sym(codes[i], 16, page == i ? Accent : Ink), Place(Txt(labels[i], compact ? 13.5 : 14.5, page == i), 13)), () => Navigate(index), labels[i],
+                page == i ? Pick : null, compact ? 34 : 38, 8, true), 0, 0, 0, 3));
         }
-        DockPanel.SetDock(menu,Dock.Top);rail.Children.Add(menu);
-        var bottom=Col(Rule(7),Pair(Profile(),IconBtn("\uE713","설정",Settings,16),4));
-        DockPanel.SetDock(bottom,Dock.Bottom);rail.Children.Add(bottom);
-        rail.Children.Add(Place(RoomBoard(false),3,compact?9:15,3));
-        sideSlot.Child=Box(Place(rail,compact?9:13,0,compact?9:13,13),Rail,0);
+        DockPanel.SetDock(menu, Dock.Top); rail.Children.Add(menu);
+        var bottom = Col(Rule(7), Pair(Profile(), IconBtn("\uE713", "설정", Settings, 16), 4));
+        DockPanel.SetDock(bottom, Dock.Bottom); rail.Children.Add(bottom);
+        rail.Children.Add(Place(RoomBoard(false), 3, compact ? 9 : 15, 3));
+        sideSlot.Child = Box(Place(rail, compact ? 9 : 13, 0, compact ? 9 : 13, 13), Rail, 0);
     }
-    void Zoom()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
+    void Zoom() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void DragSurface(FrameworkElement bar)
     {
-        bar.MouseLeftButtonDown+=(_,e)=>{if(e.ClickCount==2)Zoom();else if(e.LeftButton==MouseButtonState.Pressed)DragMove();};
+        bar.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) Zoom(); else if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
     }
-    FrameworkElement WindowButtons()=>Row(IconBtn("\uE921","최소화",()=>WindowState=WindowState.Minimized,12),
-        IconBtn(WindowState==WindowState.Maximized?"\uE923":"\uE922","창 크기",Zoom,12),IconBtn("\uE8BB","트레이로 닫기",Hide,12));
+    FrameworkElement WindowButtons() => Row(IconBtn("\uE921", "최소화", () => WindowState = WindowState.Minimized, 12),
+        IconBtn(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "창 크기", Zoom, 12), IconBtn("\uE8BB", "트레이로 닫기", Hide, 12));
     FrameworkElement TitleBar()
     {
-        var title=Row(railHidden?Place(IconBtn("\uE700","사이드바",()=>{railHidden=false;Draw();}),0,0,12):null,
-            Txt(new[]{"오늘","일별 기록","주간 통계"}[page],compact?18:20,true),
-            backToWeek?Place(Link("‹ 주간 통계로",()=>{page=2;backToWeek=false;Draw();}),12):null);
-        var text=page==2?SpanText(week,week.AddDays(6)):FullDate(day);
-        bool current = page==2?week>=StudyStore.Monday(StudyStore.Today):day>=StudyStore.Today;
-        void Move(int shift){
-            if(shift<0 && (page==2?week:day)<=new DateOnly(2000,1,3))return;
-            if(page==2)week=shift==0?StudyStore.Monday(StudyStore.Today):week.AddDays(7*shift);
-            else {day=shift==0?StudyStore.Today:day.AddDays(shift);ShowHeatDate();}
+        var title = Row(railHidden ? Place(IconBtn("\uE700", "사이드바", () => { railHidden = false; Draw(); }), 0, 0, 12) : null,
+            Txt(new[] { "오늘", "일별 기록", "주간 통계" }[page], compact ? 18 : 20, true),
+            backToWeek ? Place(Link("‹ 주간 통계로", () => { page = 2; backToWeek = false; Draw(); }), 12) : null);
+        var text = page == 2 ? SpanText(week, week.AddDays(6)) : FullDate(day);
+        bool current = page == 2 ? week >= StudyStore.Monday(StudyStore.Today) : day >= StudyStore.Today;
+        void Move(int shift)
+        {
+            if (shift < 0 && (page == 2 ? week : day) <= new DateOnly(2000, 1, 3)) return;
+            if (page == 2) week = shift == 0 ? StudyStore.Monday(StudyStore.Today) : week.AddDays(7 * shift);
+            else { day = shift == 0 ? StudyStore.Today : day.AddDays(shift); ShowHeatDate(); }
             DrawMain();
         }
-        var next=IconBtn("\uE76C","다음",()=>Move(1),12);next.IsEnabled=!current;
-        var date=Btn(Txt(text,14,true),PickDate,"날짜 찾기");
-        var dbl=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
-        dbl.Tick+=(_,_)=>{dbl.Stop();PickDate();};
-        date.PreviewMouseLeftButtonDown+=(_,e)=>{e.Handled=true;if(e.ClickCount>=2){dbl.Stop();Zoom();}else dbl.Start();};
-        var right=Row(!current?Link(page==2?"이번 주":"오늘",()=>Move(0)):null,IconBtn("\uE76B","이전",()=>Move(-1),12),date,next,
-            railHidden?Profile():null,railHidden?IconBtn("\uE713","설정",Settings):null,Place(WindowButtons(),14));
-        var bar=Box(Place(Pair(title,right),compact?21:34,0,10));bar.Height=compact?54:64;DragSurface(bar);return bar;
+        var next = IconBtn("\uE76C", "다음", () => Move(1), 12); next.IsEnabled = !current;
+        var date = Btn(Txt(text, 14, true), PickDate, "날짜 찾기");
+        var dbl = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        dbl.Tick += (_, _) => { dbl.Stop(); PickDate(); };
+        date.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; if (e.ClickCount >= 2) { dbl.Stop(); Zoom(); } else dbl.Start(); };
+        var right = Row(!current ? Link(page == 2 ? "이번 주" : "오늘", () => Move(0)) : null, IconBtn("\uE76B", "이전", () => Move(-1), 12), date, next,
+            railHidden ? Profile() : null, railHidden ? IconBtn("\uE713", "설정", Settings) : null, Place(WindowButtons(), 14));
+        var bar = Box(Place(Pair(title, right), compact ? 21 : 34, 0, 10)); bar.Height = compact ? 54 : 64; DragSurface(bar); return bar;
     }
     void PickDate()
     {
-        var picker=new Calendar{SelectionMode=CalendarSelectionMode.SingleDate,DisplayDateStart=new DateTime(2000,1,3),
-            SelectedDate=(page==2?week:day).ToDateTime(TimeOnly.MinValue),DisplayDateEnd=StudyStore.Today.ToDateTime(TimeOnly.MinValue)};
-        picker.DisplayDate=picker.SelectedDate!.Value;
-        var w=Dialog("날짜 찾기",322);
-        picker.SelectedDatesChanged+=(_,_)=>{ if(picker.SelectedDate is DateTime d && d.Year>1){
-            if(page==2)week=StudyStore.Monday(DateOnly.FromDateTime(d));else{day=DateOnly.FromDateTime(d);ShowHeatDate();}
-            w.Close();DrawMain();}};
-        w.Content=Box(picker,Brushes.White,0,12);w.ShowDialog();
+        var picker = new Calendar
+        {
+            SelectionMode = CalendarSelectionMode.SingleDate,
+            DisplayDateStart = new DateTime(2000, 1, 3),
+            SelectedDate = (page == 2 ? week : day).ToDateTime(TimeOnly.MinValue),
+            DisplayDateEnd = StudyStore.Today.ToDateTime(TimeOnly.MinValue)
+        };
+        picker.DisplayDate = picker.SelectedDate!.Value;
+        var w = Dialog("날짜 찾기", 322);
+        picker.SelectedDatesChanged += (_, _) =>
+        {
+            if (picker.SelectedDate is DateTime d && d.Year > 1)
+            {
+                if (page == 2) week = StudyStore.Monday(DateOnly.FromDateTime(d)); else { day = DateOnly.FromDateTime(d); ShowHeatDate(); }
+                w.Close(); DrawMain();
+            }
+        };
+        w.Content = Box(picker, Brushes.White, 0, 12); w.ShowDialog();
     }
 }

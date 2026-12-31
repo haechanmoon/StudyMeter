@@ -158,6 +158,6 @@ internal readonly record struct DesktopForeground(nint Window, uint Pid)
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32")] static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32")] static extern bool CloseDesktop(nint desktop);
-    [DllImport("user32", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    [DllImport("user32", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern bool GetUserObjectInformationW(nint desktop, int index, StringBuilder value, int bytes, out int needed);
 }

@@ -16,7 +16,7 @@ internal static class PresenceProbe
     public static async Task<IReadOnlyList<StudyCamera>> ListAsync(CancellationToken cancel)
     {
         var devices = await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture).AsTask(cancel);
-        return devices.Where(d => d.IsEnabled).Select(d => new StudyCamera(d.Id,d.Name)).ToArray();
+        return devices.Where(d => d.IsEnabled).Select(d => new StudyCamera(d.Id, d.Name)).ToArray();
     }
 
     // Start MediaCapture on the UI thread to allow the system privacy prompt.
@@ -45,7 +45,7 @@ internal static class PresenceProbe
             }
             catch (UnauthorizedAccessException) { return new(null, "Windows 설정에서 데스크톱 앱의 카메라 사용을 허용해 주세요."); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested || !allowed()) { throw; }
-            catch (Exception) when (attempt == 0) { await Task.Delay(500,stop); }
+            catch (Exception) when (attempt == 0) { await Task.Delay(500, stop); }
             catch (Exception) { return new(null, "카메라 연결을 확인하고 다시 테스트해 주세요."); }
         }
         return new(null, "카메라 연결을 확인해 주세요.");
@@ -69,7 +69,7 @@ internal static class PresenceProbe
         if (color == null) throw new InvalidOperationException();
         var detector = await FaceDetector.CreateAsync().AsTask(cancel);
         using var reader = retry
-            ? await capture.CreateFrameReaderAsync(color, MediaEncodingSubtypes.Argb32, new BitmapSize { Width=480, Height=360 }).AsTask(cancel)
+            ? await capture.CreateFrameReaderAsync(color, MediaEncodingSubtypes.Argb32, new BitmapSize { Width = 480, Height = 360 }).AsTask(cancel)
             : await capture.CreateFrameReaderAsync(color, MediaEncodingSubtypes.Argb32).AsTask(cancel);
         reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
         if (!allowed()) throw new OperationCanceledException();
@@ -83,7 +83,7 @@ internal static class PresenceProbe
             {
                 await Task.Delay(n == 0 ? 300 : 100, cancel);
                 if (!allowed()) throw new OperationCanceledException();
-                using var grey = await NextFrameAsync(reader,cancel);
+                using var grey = await NextFrameAsync(reader, cancel);
                 if (!allowed()) throw new OperationCanceledException();
                 var faces = await detector.DetectFacesAsync(grey).AsTask(cancel);
                 if (faces.Count != 0) return true;
@@ -101,7 +101,7 @@ internal static class PresenceProbe
 
     // Read a fresh frame inside FrameArrived. A pending callback may race
     // cancellation or another frame, so only the winner transfers ownership.
-    static async Task<SoftwareBitmap> NextFrameAsync(MediaFrameReader reader,CancellationToken cancel)
+    static async Task<SoftwareBitmap> NextFrameAsync(MediaFrameReader reader, CancellationToken cancel)
     {
         var received = new TaskCompletionSource<SoftwareBitmap>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancelled = cancel.Register(() => received.TrySetCanceled(cancel));
@@ -113,7 +113,7 @@ internal static class PresenceProbe
                 using var frame = source.TryAcquireLatestFrame();
                 using var bitmap = frame?.VideoMediaFrame?.SoftwareBitmap;
                 if (bitmap == null || received.Task.IsCompleted) return;
-                var grey = SoftwareBitmap.Convert(bitmap,BitmapPixelFormat.Gray8);
+                var grey = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Gray8);
                 if (!received.TrySetResult(grey)) grey.Dispose();
             }
             catch (Exception error) { received.TrySetException(error); }
