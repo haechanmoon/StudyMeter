@@ -92,7 +92,7 @@ internal sealed partial class Desk
         IReadOnlyList<RoomRank> rows = !popup && active == null ? [] :
             r.Ranks(active?.Id, weekRanks, store.Day(today).Minutes, store.WeekMinutes(today),
                 store.Complete ? store.Tier.Units : null, currentStudy, store.RunMinutes);
-        // Preserve the hover timer, open popup and keyboard focus for unchanged
+        // Preserve the hover timer, inline card and keyboard focus for unchanged
         // rows. A new checkpoint alone does not change a member's visible data.
         if (previous?.Tag is RoomTable table && header.Equals(table.Header)
             && rows.Select(x => x.Person.Id).SequenceEqual(table.Rows.Select(x => x.Person.Id)))
@@ -170,81 +170,193 @@ internal sealed partial class Desk
         return layout;
     }
 
-    // Expand outside the list so hovering a member never shifts a row or
-    // scrolls their neighbours. Keep only one short delay per active hover.
-    sealed class MemberPeek : System.Windows.Controls.Primitives.Popup
+    // Use the window's outer layer, above the list's ScrollViewer. This is the
+    // expanded row itself, with no secondary window or neighbouring row reflow.
+    sealed class MemberPeek : System.Windows.Documents.Adorner
     {
+        readonly Button anchor;
+        readonly double inset;
         readonly DispatcherTimer delay = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(200) };
+        System.Windows.Documents.AdornerLayer? layer;
+        ScrollViewer? scroller;
+        bool closing;
+        int transition;
+        internal bool IsOpen => layer != null;
+        internal Border Child { get; }
         internal AnimationClock? Entrance { get; private set; }
 
-        public MemberPeek(Button button, Border card)
+        internal MemberPeek(Button button, Border card, double offset) : base(button)
         {
-            PlacementTarget = button;
-            Placement = PlacementMode.Right;
-            AllowsTransparency = true;
+            anchor = button;
+            inset = offset;
             IsHitTestVisible = false;
             Child = card;
+            AddVisualChild(card);
             button.Tag = this;
             button.ToolTip = null;
-            void Close()
-            {
-                delay.Stop();
-                IsOpen = false;
-                card.ApplyAnimationClock(OpacityProperty, null);
-                Entrance = null;
-            }
-            void Open()
-            {
-                delay.Stop();
-                if (IsOpen || !button.IsVisible || !button.IsEnabled) return;
-                Entrance = Reveal(card, Motion);
-                IsOpen = true;
-            }
             delay.Tick += (_, _) => Open();
-            button.MouseEnter += (_, _) => { if (!IsOpen) delay.Start(); };
-            button.MouseLeave += (_, _) => Close();
+            button.MouseEnter += (_, _) =>
+            {
+                if (closing) Open();
+                else if (!IsOpen) delay.Start();
+            };
+            button.MouseLeave += (_, _) => { if (!button.IsKeyboardFocused) Close(Motion); };
             button.GotKeyboardFocus += (_, _) => { if (!button.IsMouseOver) Open(); };
-            button.LostKeyboardFocus += (_, _) => Close();
-            button.Unloaded += (_, _) => Close();
-            button.IsVisibleChanged += (_, _) => { if (!button.IsVisible) Close(); };
-            button.Click += (_, _) => Close();
+            button.LostKeyboardFocus += (_, _) => Close(false);
+            button.Unloaded += (_, _) => Close(false);
+            button.IsVisibleChanged += (_, _) => { if (!button.IsVisible) Close(false); };
+            button.Click += (_, _) => Close(false);
             button.PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == Key.Escape && IsOpen) { Close(); e.Handled = true; }
+                if (e.Key == Key.Escape && (IsOpen || delay.IsEnabled)) { Close(false); e.Handled = true; }
             };
         }
 
-        internal static AnimationClock? Reveal(UIElement card, bool animate)
+        protected override int VisualChildrenCount => 1;
+        protected override Visual GetVisualChild(int index) => index == 0 ? Child : throw new ArgumentOutOfRangeException(nameof(index));
+        protected override Size MeasureOverride(Size constraint)
         {
-            if (!animate) return null;
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170))
+            Child.Measure(new Size(Child.Width, Child.Height));
+            return anchor.RenderSize;
+        }
+        protected override Size ArrangeOverride(Size size)
+        {
+            Child.Arrange(new Rect(inset, (anchor.ActualHeight - Child.Height) / 2, Child.Width, Child.Height));
+            return size;
+        }
+
+        void Open()
+        {
+            delay.Stop();
+            if ((IsOpen && !closing) || !anchor.IsVisible || !anchor.IsEnabled) return;
+            if (Window.GetWindow(anchor)?.Content is not UIElement root ||
+                System.Windows.Documents.AdornerLayer.GetAdornerLayer(root) is not { } outer) return;
+            bool reverse = closing;
+            closing = false;
+            transition++;
+            if (layer == null)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-                FillBehavior = FillBehavior.Stop
-            };
-            var clock = (AnimationClock)fade.CreateClock(true);
+                layer = outer;
+                layer.Add(this);
+                for (var parent = VisualTreeHelper.GetParent(anchor); parent != null; parent = VisualTreeHelper.GetParent(parent))
+                {
+                    if (parent is not ScrollViewer viewer) continue;
+                    scroller = viewer;
+                    viewer.ScrollChanged += Scrolled;
+                    break;
+                }
+            }
+            if (anchor.IsKeyboardFocused) Child.BorderBrush = Accent;
+            else Child.BorderBrush = Outline;
+            Entrance = Reveal(Child, Motion, reverse);
+        }
+        void Scrolled(object sender, ScrollChangedEventArgs e)
+        {
+            if (e.VerticalChange != 0) Close(false);
+        }
+        void Close(bool animate)
+        {
+            delay.Stop();
+            if (layer == null || (closing && animate)) return;
+            int run = ++transition;
+            if (animate && Child.Opacity > 0)
+            {
+                closing = true;
+                var exit = FadeFrom(Child.Opacity, 0);
+                exit.Completed += (_, _) => { if (transition == run) Close(false); };
+                Child.BeginAnimation(OpacityProperty, exit);
+                var shift = (TranslateTransform)Child.RenderTransform;
+                shift.BeginAnimation(TranslateTransform.XProperty, FadeFrom(shift.X, -4));
+                return;
+            }
+            if (scroller != null) scroller.ScrollChanged -= Scrolled;
+            scroller = null;
+            layer.Remove(this);
+            layer = null;
+            closing = false;
+            Child.ApplyAnimationClock(OpacityProperty, null);
+            Child.RenderTransform = Transform.Identity;
+            Entrance = null;
+        }
+
+        static DoubleAnimation FadeFrom(double from, double to) => new(from, to, TimeSpan.FromMilliseconds(170))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        internal static Brush Outline => Dark ? Paint(0x3b3d40) : Paint(0xefefef);
+
+        internal static AnimationClock? Reveal(UIElement card, bool animate, bool reverse = false)
+        {
+            double opacity = reverse ? card.Opacity : 0;
+            double start = reverse ? card.RenderTransform.Value.OffsetX : -4;
+            card.ApplyAnimationClock(OpacityProperty, null);
+            card.RenderTransform = Transform.Identity;
+            if (!animate) return null;
+            var shift = new TranslateTransform();
+            card.RenderTransform = shift;
+            shift.BeginAnimation(TranslateTransform.XProperty, FadeFrom(start, 0));
+            var clock = (AnimationClock)FadeFrom(opacity, 1).CreateClock(true);
             card.ApplyAnimationClock(OpacityProperty, clock);
             return clock;
         }
     }
 
-    static void ShowMemberDetails(Button button, RoomPeer p, string duration)
+    static FrameworkElement MemberState(RoomPeer p, bool small, bool expanded)
     {
+        var pen = p.Studying ? Sym("\uE70F", 11, Grass) : null;
+        if (pen != null && Motion)
+        {
+            var t = new TranslateTransform(); pen.RenderTransform = t;
+            t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-1, 1.8, TimeSpan.FromMilliseconds(500))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever
+            });
+        }
+        var text = Txt(p.Studying && !expanded ? "공부 중" : p.StatusText, small ? 11.5 : 12, false, p.Studying ? Grass : Muted);
+        return Row(pen, Place(text, pen != null ? 3 : 0));
+    }
+
+    void ShowMemberDetails(Button button, RoomRank item, bool popup)
+    {
+        var p = item.Person;
         if (p.TierUnits is not long units)
         {
             button.ToolTip = p.StatusText;
             return;
         }
         var tier = new StudyTier(units);
+        bool challenger = tier.Index == 6;
+        double width = challenger ? 255 : 246;
+        if (p.Studying && p.RunMinutes is int minutes)
+            width += Math.Max(0, minutes.ToString().Length - 2) * 7 + (challenger ? 11 : 0);
+        var progress = Meter(tier.Progress, null, 2);
+        progress.Width = challenger ? 93 : 76;
+        progress.HorizontalAlignment = HorizontalAlignment.Left;
+        var grade = Txt(tier.Name, 11.75, false, Muted);
+        grade.FontWeight = FontWeights.Medium;
+        var line = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Left, Child = grade };
         var detail = Pair(Crest(tier, 36),
-            Col(Txt(p.Name, 14, true), Txt(tier.Name, 11.75, true, Muted), Place(Meter(tier.Progress, null, 2), 0, 3)), 9, true);
-        var totals = Col(Txt(duration, 13, true), Txt(p.StatusText, 11.5, true, p.Studying ? Grass : Muted));
-        foreach (TextBlock child in totals.Children) child.TextAlignment = TextAlignment.Right;
+            Col(Txt(p.Name, 14, true), Place(line, 0, 1.5), Place(progress, 0, 4)), 9, true);
+        var totals = Col(RankDuration(item, false), Place(MemberState(p, true, true), 0, 3));
+        foreach (FrameworkElement child in totals.Children) child.HorizontalAlignment = HorizontalAlignment.Right;
         var body = Pair(detail, totals, 9);
-        if (button.Tag is MemberPeek { Child: Border live }) { live.Child = body; return; }
-        var card = Box(body, Paper, 12, 10, Stroke);
-        card.Width = p.Studying ? 280 : 250;
-        _ = new MemberPeek(button, card);
+        body.VerticalAlignment = VerticalAlignment.Center;
+        var peek = button.Tag as MemberPeek;
+        var card = peek?.Child ?? new Border
+        {
+            Background = Paint(0xffffff, 0x2e3034), CornerRadius = new(12),
+            BorderThickness = new(1), BorderBrush = MemberPeek.Outline, Height = 54,
+            Padding = new(9, 0, 10, 0), IsHitTestVisible = false,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Direction = 270, ShadowDepth = 4, BlurRadius = 8, Opacity = Dark ? .20 : .08
+            }
+        };
+        card.Width = Math.Min(280, width);
+        card.Child = body;
+        if (peek == null) _ = new MemberPeek(button, card, popup ? 0 : compact ? 1 : -4);
     }
 
     static TextBlock RankDuration(RoomRank item, bool small)
@@ -280,20 +392,9 @@ internal sealed partial class Desk
         rank.TextAlignment = TextAlignment.Center;
         var title = Txt(p.Name, small ? 13 : 14, item.IsMe, p.State == "offline" ? Muted : Ink);
         var duration = item.Minutes is int min ? Duration(min) : "—";
-        var pen = Sym("\uE70F", 11, Grass);
-        if (p.Studying && Motion)
-        {
-            var t = new TranslateTransform(); pen.RenderTransform = t;
-            t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-1, 1.8, TimeSpan.FromMilliseconds(500))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever
-            });
-        }
         FrameworkElement name = item.IsMe && p.Name != "나" ? Pair(title, Txt("나", 11.5, true, Accent), 3) : title;
         name.HorizontalAlignment = HorizontalAlignment.Left;
-        var state = Row(p.Studying ? pen : null,
-            Place(Txt(p.Studying ? "공부 중" : p.StatusText, small ? 11.5 : 12, false, p.Studying ? Grass : Muted), p.Studying ? 3 : 0));
+        var state = MemberState(p, small, false);
         var body = Col(Pair(name, RankDuration(item, small), 4), Place(state, 0, 2));
         var outer = Pair(rank, body, small ? 9 : 12, true);
         var rankLabel = item.Rank is int n ? $"{n}위" : "순위 없음";
@@ -317,7 +418,7 @@ internal sealed partial class Desk
         }, spoken, null, small ? 46 : 52, 6, true);
         if (previous != null) { b.Content = outer; AutomationProperties.SetName(b, spoken); }
         AutomationProperties.SetHelpText(b, item.IsMe ? "닉네임과 공부 시작 알림" : "멤버 상세와 공부 시작 알림");
-        ShowMemberDetails(b, p, duration);
+        ShowMemberDetails(b, item, popup);
         if (!popup && item.Rank is int now)
         {
             if (lastRank.TryGetValue(p.Id, out int prior) && prior != now && Motion)

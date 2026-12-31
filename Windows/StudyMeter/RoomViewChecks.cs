@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using static StudyMeter.UI;
 
@@ -52,8 +53,66 @@ internal sealed partial class Desk
             var controller = clock.Controller!;
             controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(77), TimeSeekOrigin.BeginTime);
             Check(card.Opacity is > 0 and < 1, "intermediate member detail frame");
-            controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(165), TimeSeekOrigin.BeginTime);
+            controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(180), TimeSeekOrigin.BeginTime);
             Check(Math.Abs(card.Opacity - 1) < .001, "member detail final opacity");
+        }
+        var samples = new List<string> { "surface,elapsed_ms,opacity,offset_x" };
+        void SaveFrame(BitmapSource image, string name)
+        {
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(image));
+            using var file = File.Create(Path.Combine(motionFolder, name + ".png"));
+            png.Save(file);
+        }
+        void CheckInline(Window owner, Button row, string name, Action checkpoint)
+        {
+            var peek = (MemberPeek)row.Tag;
+            owner.UpdateLayout();
+            var origin = row.TranslatePoint(new Point(), owner);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            bool Settled() => peek.IsOpen && (!Motion || peek.Entrance?.CurrentState == ClockState.Filling) &&
+                peek.Child.Opacity == 1 && Math.Abs(peek.Child.RenderTransform.Value.OffsetX) < .01;
+            void Sample(object? sender, EventArgs e)
+            {
+                if (!peek.IsOpen) return;
+                var card = peek.Child;
+                samples.Add(FormattableString.Invariant($"{name},{watch.Elapsed.TotalMilliseconds:0.00},{card.Opacity:0.0000},{card.RenderTransform.Value.OffsetX:0.0000}"));
+            }
+            // Sample the real animation before seeking any test clocks. Slow hosts
+            // may skip intermediate frames, so only require the resting position.
+            CompositionTarget.Rendering += Sample;
+            try
+            {
+                Hover(row, true);
+                Check(!peek.IsOpen, name + " delayed hover");
+                checkpoint();
+                while (!Settled() && watch.ElapsedMilliseconds < 2000) Pump(20);
+                Check(Settled(), name + " member details at rest");
+            }
+            finally { CompositionTarget.Rendering -= Sample; }
+            owner.UpdateLayout();
+            var card = peek.Child;
+            Check(card.IsVisible && owner.IsAncestorOf(card), name + " inline in the same window");
+            Check((row.TranslatePoint(new Point(), owner) - origin).Length < 1, name + " row stayed in place");
+            var at = card.TranslatePoint(new Point(), owner);
+            Check(Math.Abs(at.X - origin.X) <= 10 && Math.Abs(at.Y - origin.Y) <= 10,
+                $"{name} row at {origin}, member details at {at}");
+            Check(card.ActualWidth is >= 245 and <= 281 && Math.Abs(card.ActualHeight - 54) <= 1,
+                $"{name} member details size {card.RenderSize}");
+            Check(at.X >= 0 && at.Y >= 0 && at.X + card.ActualWidth <= owner.ActualWidth + 1 &&
+                at.Y + card.ActualHeight <= owner.ActualHeight + 1, name + " member details within window");
+            var point = row.TranslatePoint(new Point(22, row.ActualHeight / 2), owner);
+            Check(!card.IsHitTestVisible && owner.InputHitTest(point) is Visual hit && (hit == row || row.IsAncestorOf(hit)),
+                name + " member details pass clicks to the row");
+
+            // The adorner sits outside the content tree. Capture its window,
+            // then crop the same frame for the existing standalone card image.
+            var frame = new RenderTargetBitmap((int)Math.Ceiling(owner.ActualWidth), (int)Math.Ceiling(owner.ActualHeight),
+                96, 96, PixelFormats.Pbgra32);
+            frame.Render(owner);
+            SaveFrame(frame, "member-" + name);
+            if (owner == this) SaveFrame(new CroppedBitmap(frame, new Int32Rect((int)at.X, (int)at.Y,
+                (int)card.ActualWidth, (int)card.ActualHeight)), "member");
         }
         int[] Pixels(int count, bool active, int frame)
         {
@@ -95,29 +154,22 @@ internal sealed partial class Desk
             for (int i = 0; i < 100; i++) { Hover(member, true); Hover(member, false); }
             Pump(260);
             Check(!peek.IsOpen && peek.Entrance == null, "no late popup when crossing rows");
-            Hover(member, true);
-            Check(!peek.IsOpen, "delayed hover");
-            for (int cycle = 1; cycle <= 3; cycle++)
+            CheckInline(this, member, "sidebar", () =>
             {
-                fixture = initial with
+                for (int cycle = 1; cycle <= 3; cycle++)
                 {
-                    Rooms = initial.Rooms.Select(r => r with { Ids = r.Ids.ToArray() }).ToArray(),
-                    Members = initial.Members.Select(p => p with { UpdatedAt = p.UpdatedAt?.AddSeconds(cycle) }).ToArray()
-                };
-                RefreshBoard();
-            }
-            Check(ReferenceEquals(member, Find(sideSlot, peer.Name + ",")), "pending hover kept across checkpoints");
-            Pump(320);
-            Check(peek.IsOpen && peek.Child is Border { ActualWidth: > 150 }, "visible member details");
-            Check(All<TextBlock>(peek.Child).Any(t => t.Text == peer.StatusText), "study run in popup");
+                    fixture = initial with
+                    {
+                        Rooms = initial.Rooms.Select(r => r with { Ids = r.Ids.ToArray() }).ToArray(),
+                        Members = initial.Members.Select(p => p with { UpdatedAt = p.UpdatedAt?.AddSeconds(cycle) }).ToArray()
+                    };
+                    RefreshBoard();
+                }
+                Check(ReferenceEquals(member, Find(sideSlot, peer.Name + ",")), "pending hover kept across checkpoints");
+            });
+            Check(All<TextBlock>(peek.Child).Any(t => t.Text == peer.StatusText), "study run in member details");
             if (Motion) CheckFade(peek.Child, peek.Entrance!);
             else Check(peek.Entrance == null && peek.Child.Opacity == 1, "instant member details");
-            var surfaceBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                (int)Math.Ceiling(peek.Child.RenderSize.Width), (int)Math.Ceiling(peek.Child.RenderSize.Height), 96, 96, PixelFormats.Pbgra32);
-            surfaceBitmap.Render(peek.Child);
-            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(surfaceBitmap));
-            using (var file = File.Create(Path.Combine(motionFolder,"member.png"))) png.Save(file);
             var entrance = peek.Entrance;
             for (int i = 0; i < 10; i++) RefreshBoard();
             Pump(55);
@@ -135,6 +187,7 @@ internal sealed partial class Desk
             Check(peek.IsOpen && All<TextBlock>(peek.Child).Any(t => t.Text == advanced.StatusText)
                 && AutomationProperties.GetName(member).Contains(Duration(advanced.Minutes!.Value)), "update elapsed without dismissal");
             Hover(member, false);
+            Pump(240);
             Check(!peek.IsOpen && peek.Entrance == null, "hover exit");
             Hover(member, true);
             Pump(280);
@@ -160,7 +213,8 @@ internal sealed partial class Desk
             Check(!All<Button>(sideSlot).Any(b => b.Tag is MemberPeek), "leaving last room removes members");
             SelectRoom(first.Id, false);
             var surface = new Border();
-            Check(MemberPeek.Reveal(surface, false) == null && !surface.HasAnimatedProperties, "reduced motion");
+            Check(MemberPeek.Reveal(surface, false) == null && !surface.HasAnimatedProperties &&
+                surface.Opacity == 1 && surface.RenderTransform.Value.IsIdentity, "reduced motion");
             CheckFade(surface, MemberPeek.Reveal(surface, true)!);
 
             var promotion = new StudyPromotion(1, today);
@@ -180,14 +234,19 @@ internal sealed partial class Desk
             var panel = trayPanel ?? throw new InvalidOperationException("Missing tray popup");
             Check(panel.IsVisible && tray == null, "isolated tray opens");
             var trayMember = Find(panel, peer.Name + ",");
-            Hover(trayMember, true);
-            Pump(280);
-            fixture = initial with { Members = initial.Members.ToArray() };
-            UpdateTray();
-            Pump(55);
+            CheckInline(panel, trayMember, "tray", () =>
+            {
+                Pump(280);
+                fixture = initial with { Members = initial.Members.ToArray() };
+                UpdateTray();
+                Pump(55);
+            });
             Check(ReferenceEquals(trayMember, Find(panel, peer.Name + ",")) && trayMember.Tag is MemberPeek { IsOpen: true },
                 "tray hover retained across checkpoints");
             Hover(trayMember, false);
+            Pump(240);
+            Check(!((MemberPeek)trayMember.Tag).IsOpen, "tray hover exit");
+            File.WriteAllLines(Path.Combine(motionFolder, "member.csv"), samples);
             Click(Find(panel, "이번 주 공부 순위"));
             Check(weekRanks && AutomationProperties.GetName(Find(panel, peer.Name + ",")).Contains(Duration(peer.WeekMinutes!.Value)),
                 "weekly ranking in tray");
