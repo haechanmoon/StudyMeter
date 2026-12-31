@@ -24,8 +24,16 @@ internal sealed partial class Desk
             var w = new Desk(scratch.FullName, true) { ShowInTaskbar = false, ShowActivated = false };
             w.Show();
             w.ExerciseControls();
-            w.SaveExit();
-            w.Close();
+            w.Checkpoint();
+            if (w.leaving || !w.IsVisible) throw new InvalidOperationException("Checkpoint closed the app");
+            // Exercise the actual explicit quit handler in this isolated WPF process.
+            bool shutdown = false;
+            app.Exit += (_, _) => shutdown = true;
+            var quit = w.Quit();
+            app.Run();
+            if (quit.IsFaulted || !w.exited || !shutdown || w.trayPanel != null)
+                throw new InvalidOperationException("Explicit shutdown incomplete", quit.Exception);
+            Console.WriteLine("PASS checkpoint keeps app usable, Quit releases tray and exits dispatcher");
             return 0;
         }
         catch (Exception e)
@@ -33,7 +41,7 @@ internal sealed partial class Desk
             Console.Error.WriteLine(e);
             return 1;
         }
-        finally { scratch.Delete(true); app.Shutdown(); }
+        finally { scratch.Delete(true); if (!app.Dispatcher.HasShutdownStarted) app.Shutdown(); }
     }
 
     void ExerciseControls()

@@ -167,22 +167,43 @@ internal sealed partial class Desk : Window
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate(); Draw();
     }
+    // Another program can still cancel a Windows sign-out. Keep the tray and
+    // sensors alive until WPF actually exits.
+    public void Checkpoint() { store.Flush(); Save(); }
     public void SaveExit()
     {
         if (exited) return;
-        leaving = true; exited = true; minuteTimer.Stop(); sensors?.Dispose();
-        store.Tick(null); store.Flush(); Publish(); Save();
-        CloseTray();
+        leaving = true; exited = true; minuteTimer.Stop();
+        try
+        {
+            try { store.Tick(null); }
+            finally { Checkpoint(); }
+            Publish();
+        }
+        finally
+        {
+            try { sensors?.Dispose(); }
+            finally { CloseTray(); }
+        }
     }
     async Task Quit()
     {
         if (leaving) return;
-        SaveExit();
-        if (cloud != null)
+        try
         {
-            try { await cloud.FlushAsync().WaitAsync(TimeSpan.FromSeconds(3)); await cloud.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)); } catch (Exception) { }
+            SaveExit();
+            if (cloud != null)
+            {
+                try { await cloud.FlushAsync().WaitAsync(TimeSpan.FromSeconds(3)); } catch (Exception) { }
+                try { await cloud.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)); } catch (Exception) { }
+            }
         }
-        Application.Current.Shutdown();
+        finally
+        {
+            // A failing tray/sensor cleanup must not leave an invisible process
+            // holding the single-instance mutex after an explicit Quit.
+            await Dispatcher.InvokeAsync(() => Application.Current.Shutdown());
+        }
     }
     void Navigate(int index)
     {
@@ -275,7 +296,36 @@ internal sealed partial class Desk : Window
     void Zoom() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void DragSurface(FrameworkElement bar)
     {
-        bar.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) Zoom(); else if (e.LeftButton == MouseButtonState.Pressed) DragMove(); };
+        Point? origin = null;
+        void EndPress()
+        {
+            origin = null;
+            if (bar.IsMouseCaptured) bar.ReleaseMouseCapture();
+        }
+        // ButtonBase handles its own presses before they bubble here.
+        bar.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.Source is ButtonBase) return;
+            e.Handled = true;
+            EndPress();
+            if (e.ClickCount == 2) { Zoom(); return; }
+            if (e.LeftButton == MouseButtonState.Pressed && bar.CaptureMouse())
+                origin = e.GetPosition(bar);
+        };
+        bar.MouseMove += (_, e) =>
+        {
+            if (origin is not Point start) return;
+            if (!bar.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) { EndPress(); return; }
+            var delta = e.GetPosition(bar) - start;
+            if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            EndPress();
+            // Hand off to the native move loop only after a deliberate drag.
+            if (Mouse.LeftButton == MouseButtonState.Pressed && bar.IsLoaded && IsVisible) DragMove();
+        };
+        bar.MouseLeftButtonUp += (_, _) => EndPress();
+        bar.LostMouseCapture += (_, _) => origin = null;
+        bar.Unloaded += (_, _) => EndPress();
     }
     FrameworkElement WindowButtons() => Row(IconBtn("\uE921", "최소화", () => WindowState = WindowState.Minimized, 12),
         IconBtn(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "창 크기", Zoom, 12), IconBtn("\uE8BB", "트레이로 닫기", Hide, 12));

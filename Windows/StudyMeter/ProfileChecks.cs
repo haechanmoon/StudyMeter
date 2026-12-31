@@ -57,8 +57,8 @@ internal sealed partial class Desk
             Grid.SetColumn(anchor, 1);
             shell.Children.Add(anchor);
             void Click() => anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            bool Between() => popup.IsOpen && popup.Child is { Opacity: > 0 and < 1, RenderTransform: ScaleTransform { ScaleX: > .965 and < 1 } };
-            bool Settled() => popup.IsOpen && popup.Child is { Opacity: 1, RenderTransform: ScaleTransform { ScaleX: 1, ScaleY: 1 } };
+            bool Between() => popup.IsOpen && popup.Child is { Opacity: > 0 and < 1, RenderTransform.Value.IsIdentity: true };
+            bool Settled() => popup.IsOpen && popup.Child is { Opacity: 1, RenderTransform.Value.IsIdentity: true };
             try
             {
                 UpdateLayout();
@@ -77,8 +77,8 @@ internal sealed partial class Desk
                         var clock = Stopwatch.StartNew();
                         void Sample(object? sender, EventArgs e)
                         {
-                            if (!popup.IsOpen || popup.Child is not { RenderTransform: ScaleTransform s } c) return;
-                            observations.Add(FormattableString.Invariant($"{cycle},{clock.Elapsed.TotalMilliseconds:0.00},{c.Opacity:0.0000},{s.ScaleX:0.0000}"));
+                            if (!popup.IsOpen || popup.Child is not { } c) return;
+                            observations.Add(FormattableString.Invariant($"{cycle},{clock.Elapsed.TotalMilliseconds:0.00},{c.Opacity:0.0000},{c.RenderTransform.Value.M11:0.0000}"));
                         }
                         CompositionTarget.Rendering += Sample;
                         try

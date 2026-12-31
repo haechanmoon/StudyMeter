@@ -65,7 +65,7 @@ internal static class Launcher
             var window = new Desk(Root);
             app.MainWindow = window;
             var wait = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) => app.Dispatcher.InvokeAsync(window.OpenDesk), null, Timeout.Infinite, false);
-            app.SessionEnding += (_, _) => window.SaveExit();
+            app.SessionEnding += (_, _) => window.Checkpoint();
             app.Exit += (_, _) => { wait.Unregister(null); window.SaveExit(); };
             if (args.Contains("--background") && window.Ready) new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
             else window.Show();

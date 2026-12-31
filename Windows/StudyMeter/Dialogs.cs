@@ -132,17 +132,13 @@ internal sealed partial class Desk
                 return;
             }
             // Reverse from the current presentation value, even midway through a fade.
-            var scale = (ScaleTransform)card.RenderTransform;
-            double end = show ? 1 : 0, target = show ? 1 : .965;
-            var time = TimeSpan.FromMilliseconds(150);
-            DoubleAnimation Tween(double from, double to) => new(from, to, time)
+            // Match the Mac profile's opacity-only transition. Keeping text at
+            // its final pixel size avoids re-rasterizing the label as it opens.
+            var fade = new DoubleAnimation(card.Opacity, show ? 1 : 0, TimeSpan.FromMilliseconds(150))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
             };
-            var fade = Tween(card.Opacity, end);
             if (!show) fade.Completed += (_, _) => { if (run == transition && closing) ClosePanel(); };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, Tween(scale.ScaleX, target));
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, Tween(scale.ScaleY, target));
             card.BeginAnimation(OpacityProperty, fade);
         }
         void ShowPanel()
@@ -153,12 +149,7 @@ internal sealed partial class Desk
             var card = TierView(ClosePanel, () => { pinned = true; delay.Stop(); });
             card.MouseEnter += (_, _) => Hover(true);
             card.MouseLeave += (_, _) => Hover(false);
-            if (animate)
-            {
-                card.RenderTransformOrigin = railHidden ? new(1, 0) : new(0, 1);
-                card.RenderTransform = new ScaleTransform(.965, .965);
-                card.Opacity = 0;
-            }
+            if (animate) card.Opacity = 0;
             popup.Child = card;
             Deactivated += OutsideWindow;
             PreviewKeyDown += Escape;
