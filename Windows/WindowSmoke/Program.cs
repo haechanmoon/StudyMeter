@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Windows.Media.Imaging;
 
 namespace StudyMeter;
 
@@ -24,6 +25,7 @@ internal sealed partial class Desk
             var w = new Desk(scratch.FullName, true) { ShowInTaskbar = false, ShowActivated = false };
             w.Show();
             w.ExerciseControls();
+            CheckWritingMotion();
             w.Checkpoint();
             if (w.leaving || !w.IsVisible) throw new InvalidOperationException("Checkpoint closed the app");
             // Exercise the actual explicit quit handler in this isolated WPF process.
@@ -42,6 +44,51 @@ internal sealed partial class Desk
             return 1;
         }
         finally { scratch.Delete(true); if (!app.Dispatcher.HasShutdownStarted) app.Shutdown(); }
+    }
+
+    // Render the shipping WPF label itself, with and without a live peer.
+    // Test on headless runners without inspecting any other windows.
+    static void CheckWritingMotion()
+    {
+        var output = Path.Combine(Directory.GetCurrentDirectory(), "taskbar-samples");
+        Directory.CreateDirectory(output);
+        foreach (int dpi in new[] { 96, 120, 144, 192 })
+        foreach (bool dark in new[] { false, true })
+        foreach (int peers in new[] { 0, 2 })
+        {
+            var content = TaskbarMark.Label(318, true, peers, dark, out var pen);
+            content.Measure(new Size(double.PositiveInfinity, 39));
+            int width = (int)Math.Ceiling((content.DesiredSize.Width+16)*dpi/96d);
+            int height = (int)Math.Round(39*dpi/96d);
+            var bounds = new Rect(0,0,width*96d/dpi,height*96d/dpi);
+            var host = new Border { Background = dark ? UI.Paint(0x151f32) : UI.Paint(0xe5f0fb),
+                Child = content, Padding = new Thickness(7,0,7,0) };
+            host.Measure(bounds.Size);
+            host.Arrange(bounds);
+            host.UpdateLayout();
+            int poses=0;
+            byte[]? last = null;
+            for (int i=0;i<TaskbarMark.Frames;i++)
+            {
+                pen.Frame=i;
+                host.UpdateLayout();
+                var picture = new RenderTargetBitmap(width,height,dpi,dpi,PixelFormats.Pbgra32);
+                picture.Render(host);
+                byte[] pixels = new byte[width*height*4];
+                picture.CopyPixels(pixels,width*4,0);
+                if (last==null || !last.SequenceEqual(pixels)) poses++;
+                last=pixels;
+                if (dpi!=120 || peers==0 && i>0) continue;
+                var encoder=new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(picture));
+                string theme=dark?"dark":"light";
+                using var stream=File.Create(Path.Combine(output,$"{theme}-{peers}-{i:00}.png"));
+                encoder.Save(stream);
+            }
+            if (peers==0 ? poses!=1 : poses<45)
+                throw new InvalidOperationException($"Unexpected taskbar rendering at {dpi} dpi with {peers} peers: {poses} poses");
+            Console.WriteLine($"PASS handwriting at {dpi} dpi, dark={dark}, others={peers}: {poses} image changes in 72 frames");
+        }
     }
 
     void ExerciseControls()

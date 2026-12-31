@@ -25,3 +25,10 @@ jobs:
           dotnet-version: 10.0.x
       - name: Check isolated WPF window controls
         run: pwsh -NoProfile -File Windows/WindowSmoke/Run.ps1
+      - name: Export only synthetic taskbar frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: taskbar-${{ matrix.image }}
+          path: taskbar-samples/*.png
+          retention-days: 2
+          if-no-files-found: error
