@@ -13,80 +13,114 @@ internal sealed partial class Desk
 {
     void Settings()
     {
-        var host = Dialog("측정 설정", 470);
-        host.Content = Scroll(SettingsView(host));
+        var host = Dialog("측정 설정", 500);
+        host.Content = Scroll(SettingsView(host), host.MaxHeight - 48);
         host.ShowDialog();
     }
 
     static TextBlock SettingNote(string content) => Txt(content, 12.5, false, Muted, true);
     static FrameworkElement SettingTitle(string glyph, string label) =>
-        Row(Place(Sym(glyph, 15, Muted), 0, 0, 8), Txt(label, 14, true));
+        Row(Place(Sym(glyph, 15, Muted), 0, 0, 8), Txt(label, 13.5, true));
+
+    static Button SettingAction(string title, Action click) =>
+        Btn(Txt(title, 12.5, true), click, title, Paint(0xebebed, 0x303136), 26, 11);
+
+    CheckBox LoginSwitch(TextBlock note, bool showLabel)
+    {
+        const string label = "로그인할 때 앱 열기";
+        var original = note.Text;
+        bool? current = demo ? false : AtLoginEnabled();
+        var toggle = Check(showLabel ? label : "", current == true, _ => { });
+        toggle.HorizontalAlignment = showLabel ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        AutomationProperties.SetName(toggle, label);
+        toggle.IsEnabled = current.HasValue;
+        void Explain(bool failed)
+        {
+            note.Text = failed ? "Windows 시작 앱 설정과 앱 위치를 확인해 주세요." : original;
+            note.Foreground = failed ? WarningInk : Muted;
+            note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Explain(!current.HasValue);
+        toggle.Click += (_, _) =>
+        {
+            bool ok = demo || SetAtLogin(toggle.IsChecked == true);
+            if (!ok) toggle.IsChecked = AtLoginEnabled() == true;
+            Explain(!ok);
+        };
+        return toggle;
+    }
+
+    FrameworkElement OcrOptions()
+    {
+        var note = SettingNote("");
+        void Refresh() => note.Text = prefs.Ocr && !OfflineOcr.Available
+            ? OfflineOcr.FallbackMessage
+            : "미분류 앱의 현재 창에서 한국어와 영어를 인식해요. 이미지와 인식한 글자는 저장하지 않아요.";
+        var toggle = Check("화면 글자 인식", prefs.Ocr, on =>
+        {
+            prefs.Ocr = on;
+            if (sensors != null) sensors.OcrEnabled = on;
+            Save();
+            Refresh();
+        });
+        Refresh();
+        return Col(Pair(toggle, SettingAction("오픈소스 안내", OcrNotices)), Place(note, 0, 4));
+    }
+
+    FrameworkElement CameraOptions(Window host)
+    {
+        var controls = Box(null);
+        var note = SettingNote("");
+        void Refresh()
+        {
+            controls.Visibility = prefs.Camera ? Visibility.Visible : Visibility.Collapsed;
+            controls.Child = prefs.Camera ? CameraSettings(host) : null;
+            note.Text = prefs.Camera ? "입력이 1분간 없으면 잠깐 얼굴을 확인해요. 영상은 저장하지 않아요." :
+                "입력이 3분간 없으면 자리 비움으로 기록해요.";
+        }
+        var toggle = Check("자리 확인에 카메라 사용", prefs.Camera, on =>
+        {
+            prefs.Camera = on;
+            if (sensors != null) sensors.CameraEnabled = on;
+            Save();
+            Refresh();
+        });
+        Refresh();
+        host.Closed += (_, _) => sensors?.CancelCameraTest();
+        return Col(toggle, Place(note, 0, 4), controls);
+    }
+
+    void SensorSetup(bool camera)
+    {
+        var title = camera ? "카메라로 자리 확인" : "화면 글자 인식";
+        var host = Dialog(title, 442);
+        var intro = Pair(SettingTitle(camera ? "\uE714" : "\uE7F4", title), SettingAction("완료", host.Close));
+        var options = camera ? CameraOptions(host) : OcrOptions();
+        host.Content = Scroll(Box(Col(intro, Rule(14), options), Paper, 0, 22), host.MaxHeight - 48);
+        host.ShowDialog();
+        if (welcome == 1) Draw();
+    }
 
     FrameworkElement SettingsView(Window host)
     {
-        var intro = Pair(Txt("측정 설정", 21, true), Link("완료", host.Close, Accent, 14));
-        var startupIssue = Txt("", 12.5, false, WarningInk, true);
-        bool? enabled = demo ? false : AtLoginEnabled();
-        var startup = Check("로그인할 때 앱 열기", enabled == true, _ => { });
-        startup.IsEnabled = enabled.HasValue;
-        if (!enabled.HasValue) startupIssue.Text = "Windows 시작 앱 설정을 확인해 주세요.";
-        startup.Click += (_, _) =>
-        {
-            bool requested = startup.IsChecked == true;
-            if (!demo && !SetAtLogin(requested))
-            {
-                startup.IsChecked = AtLoginEnabled() == true;
-                startupIssue.Text = "로그인 설정을 바꾸지 못했어요. 앱 위치와 Windows 설정을 확인해 주세요.";
-            }
-            else startupIssue.Text = "";
-        };
+        var intro = Pair(Txt("측정 설정", 17, true), SettingAction("완료", host.Close));
+        var startupIssue = SettingNote("");
+        var startup = LoginSwitch(startupIssue, true);
         var rooms = Pair(SettingTitle("\uE716", "스터디방"),
-            Link("닉네임과 공부 시작 알림", () => { host.Close(); RoomPreferences(); }));
-        var sites = Pair(SettingTitle("\uE774", "Chrome 및 Edge"),
-            Link("사이트 관리", () => { host.Close(); Sites(); }));
-        var ocrNote = SettingNote("");
-        void DescribeOcr() => ocrNote.Text = prefs.Ocr && !OfflineOcr.Available
-            ? OfflineOcr.FallbackMessage
-            : "현재 창에서 한국어와 영어를 이 PC에서만 인식해요. 이미지와 글자는 저장하지 않아요.";
-        DescribeOcr();
-        var ocr = Check("미분류 앱의 화면 글자 인식", prefs.Ocr, value =>
-        {
-            prefs.Ocr = value;
-            if (sensors != null) sensors.OcrEnabled = value;
-            DescribeOcr();
-            Save();
-        });
-        var cameraControls = Box(null);
-        void ShowCamera(bool show)
-        {
-            cameraControls.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            cameraControls.Child = show ? CameraSettings(host) : null;
-        }
-        var camera = Check("자리 확인에 카메라 사용", prefs.Camera, value =>
-        {
-            prefs.Camera = value;
-            if (sensors != null) sensors.CameraEnabled = value;
-            Save(); ShowCamera(value);
-        });
-        var cameraNote = SettingNote("");
-        void Hint() => cameraNote.Text = prefs.Camera ? "입력이 1분간 없으면 잠깐 얼굴을 확인해요. 영상은 저장하지 않아요." :
-            "입력이 3분간 없으면 자리 비움으로 기록해요.";
-        Hint(); ShowCamera(prefs.Camera);
-        camera.Click += (_, _) => Hint();
-        host.Closed += (_, _) => sensors?.CancelCameraTest();
+            SettingAction("닉네임과 공부 시작 알림", RoomPreferences));
+        var sites = Pair(SettingTitle("\uE774", "Chrome 및 Edge 사이트"), SettingAction("사이트 관리", Sites));
         var updates = Check("자동 업데이트", prefs.AutoUpdate, value => { prefs.AutoUpdate = value; Save(); });
-        var check = Link("업데이트 확인", () => { host.Close(); if (!demo) _ = Update(true); });
+        var check = SettingAction("업데이트 확인", () => { host.Close(); if (!demo) _ = Update(true); });
         var version = typeof(Desk).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
             .InformationalVersion.Split('+')[0] ?? typeof(Desk).Assembly.GetName().Version?.ToString(3);
         var about = Pair(Txt("StudyMeter  " + version, 12.5, false, Muted),
             Link("시작 안내", () => { host.Close(); ShowWelcome(); }));
-        return Box(Col(intro, Rule(12),
-            startup, startupIssue, rooms, Rule(10),
-            sites, SettingNote("맨 앞에 있는 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."),
-            Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."), 0, 3),
-            Rule(10), Pair(ocr, Link("오픈소스 안내", OcrNotices, Muted, 12.5)), ocrNote,
-            Rule(10), camera, cameraNote, cameraControls, Rule(10),
-            Pair(updates, check), about), Paper, 0, 22);
+        return Box(Col(Place(intro, 24, 18, 24, 18), Rule(0),
+            Place(Col(startup, startupIssue, Rule(14), rooms, Rule(14), sites,
+                Place(SettingNote("맨 앞에 열린 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."), 0, 6),
+                Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."), 0, 3),
+                Rule(14), OcrOptions(), Rule(14), CameraOptions(host), Rule(14), Pair(updates, check),
+                Place(about, 0, 6)), 24, 15, 24, 16)), Paper, 0);
     }
 
     void OcrNotices()
@@ -167,15 +201,15 @@ internal sealed partial class Desk
 
     void RoomPreferences()
     {
-        var host = Dialog("스터디방 설정", 436);
-        host.Content = Scroll(RoomPreferencesView(host));
+        var host = Dialog("스터디방 설정", 448);
+        host.Content = Scroll(RoomPreferencesView(host), host.MaxHeight - 48);
         host.ShowDialog();
     }
 
     FrameworkElement RoomPreferencesView(Window host)
     {
-        var heading = Pair(Txt("스터디방 설정", 20, true), Link("완료", host.Close));
-        var view = Col(heading, Rule(12));
+        var heading = Row(Place(Sym("\uE716", 19, Muted), 0, 0, 10), Txt("스터디방 설정", 18, true));
+        var view = Col(Place(heading, 0, 0, 0, 18));
         var roster = Roster;
         if (roster.Rooms.Count > 0)
         {
@@ -194,23 +228,26 @@ internal sealed partial class Desk
                 catch (Exception ex) { feedback.Text = ErrorText(ex); }
                 finally { name.IsEnabled = true; apply.IsEnabled = name.Text.Trim().Length > 0 && name.Text.Trim() != Roster.Name; }
             };
-            view.Children.Add(Col(Txt("닉네임", 14, true), Place(Pair(name, apply), 0, 8), feedback, Rule(14)));
+            view.Children.Add(Col(Pair(Txt("내 닉네임", 13.5, true), Pair(name, apply), 12, true), feedback, Rule(12)));
         }
         var peers = Col();
         foreach (var peer in roster.Members.OrderBy(p => p.Name, StringComparer.Create(Korean, true)))
         {
-            var enabled = Check(peer.Name, prefs.Alerts.Contains(peer.Id), on =>
+            var enabled = Check("", prefs.Alerts.Contains(peer.Id), on =>
             {
                 if (on) prefs.Alerts.Add(peer.Id);
                 else prefs.Alerts.Remove(peer.Id);
                 Save();
             });
-            enabled.MaxWidth = 200;
+            AutomationProperties.SetName(enabled, peer.Name + " 공부 시작 알림");
             enabled.ToolTip = "같은 멤버의 공부 시작은 1시간에 한 번까지 알려요.";
             var groups = Txt(string.Join(", ", roster.Rooms.Where(r => r.Ids.Contains(peer.Id)).Select(r => r.Name)), 12, false, Muted);
-            groups.HorizontalAlignment = HorizontalAlignment.Right;
+            groups.HorizontalAlignment = HorizontalAlignment.Left;
             groups.ToolTip = groups.Text;
-            peers.Children.Add(Pair(enabled, groups, 12, true));
+            var person = Txt(peer.Name, 13.5, true);
+            person.MaxWidth = 130;
+            person.ToolTip = peer.Name;
+            peers.Children.Add(Place(Pair(Pair(person, groups, 9, true), enabled), 0, 2, 0, 2));
         }
         var status = SettingNote("");
         var tryAlert = Link("테스트 알림", () =>
@@ -224,7 +261,10 @@ internal sealed partial class Desk
         view.Children.Add(Col(SettingTitle("\uE7ED", "공부 시작 알림"),
             Place(SettingNote(roster.Members.Count > 0 ? "내가 공부 중이 아닐 때만 알려요." : "스터디방에 다른 멤버가 생기면 알림을 받을 사람을 고를 수 있어요."), 0, 6, 0, 8),
             Scroll(peers, 168), Rule(10), Pair(tryAlert, notificationSettings), status));
-        return Box(view, Paper, 0, 22);
+        var close = Cmd("완료", host.Close);
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        view.Children.Add(Place(close, 0, 14));
+        return Box(view, Paper, 0, 24);
     }
 
     void OpenPrivacyPage(bool camera, TextBlock status)

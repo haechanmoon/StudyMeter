@@ -18,7 +18,7 @@ internal sealed partial class Desk
     Gdi.Point trayAnchor;
     long trayDismissed;
     readonly List<Gdi.Icon> trayImages = [];
-    readonly DispatcherTimer trayMotion = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(320) };
+    readonly DispatcherTimer trayMotion = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(180) };
     int trayMembers = -1, trayFrame;
     bool trayRunning;
     object? traySnapshot;
@@ -86,18 +86,20 @@ internal sealed partial class Desk
             panel.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; HideTray(); } };
             panel.SizeChanged += (_, _) => { if (panel.IsVisible) PlaceTray(panel); };
         }
-        trayAnchor = Forms.Cursor.Position;
+        if (demo) { trayPanel.Left = Left; trayPanel.Top = Top; trayPanel.ShowActivated = false; }
+        else trayAnchor = Forms.Cursor.Position;
         traySnapshot = null;
         RefreshPanel();
         trayPanel.Show();
         PlaceTray(trayPanel);
-        trayPanel.Activate();
+        if (!demo) trayPanel.Activate();
     }
 
     // Screen and cursor coordinates are physical pixels. Keep the whole
     // panel on the same display as the click, including negative coordinates.
     void PlaceTray(Window panel)
     {
+        if (demo) return;
         var hwnd = new WindowInteropHelper(panel).Handle;
         if (hwnd == 0 || !GetWindowRect(hwnd, out var bounds)) return;
         var area = Forms.Screen.FromPoint(trayAnchor).WorkingArea;
@@ -119,7 +121,9 @@ internal sealed partial class Desk
 
     void UpdateTray()
     {
-        if (tray == null || leaving) return;
+        if (leaving) return;
+        if (trayPanel?.IsVisible == true) RefreshPanel();
+        if (tray == null) return;
         int count = Roster.Count;
         if (count != trayMembers || prefs.Running != trayRunning)
         {
@@ -138,7 +142,6 @@ internal sealed partial class Desk
         string hint = "StudyMeter  " + Duration(store.Day(StudyStore.Today).Minutes)
             + (prefs.Running ? "" : "  측정 꺼짐") + (count > 0 ? $"  멤버 {count}명 공부 중" : "");
         if (tray.Text != hint) tray.Text = hint;
-        if (trayPanel?.IsVisible == true) RefreshPanel();
     }
 
     void RefreshPanel()
@@ -160,8 +163,8 @@ internal sealed partial class Desk
             trayMotion.Stop();
             return;
         }
-        trayFrame = (trayFrame + 1) % 4;
-        int index = trayFrame == 3 ? 1 : trayFrame;
+        trayFrame = (trayFrame + 1) % 10;
+        int index = trayFrame;
         if (index >= trayImages.Count) trayImages.Add(TrayImage(trayMembers, trayRunning, index));
         tray.Icon = trayImages[index];
     }
@@ -200,16 +203,28 @@ internal sealed partial class Desk
             {
                 if (count < 10)
                 {
-                    g.FillEllipse(white, 5, 6 + frame / 2, 8, 8);
-                    g.DrawArc(pen, 4, 16, 10, 11, 180, 117);
-                    g.DrawLine(pen, 15 - frame, 15, 12 - frame, 21);
-                    g.DrawLine(pen, 4, 25, 15, 25);
+                    // The elbow stays anchored while the writer leans over
+                    // the desk and the pencil lifts to return to its origin.
+                    float advance = frame <= 7 ? frame / 7f : (10 - frame) / 3f;
+                    float lift = frame > 7 ? 1.8f : frame % 2 * .65f;
+                    float hand = 10 + advance * 2.2f;
+                    g.FillEllipse(white, 4.5f + advance, 6 + advance, 6.5f, 6.5f);
+                    g.FillPie(white, 2, 14, 6, 15, 180, 180);
+                    g.DrawLine(pen, 5, 16, 7.5f, 20);
+                    g.DrawLine(pen, 7.5f, 20, hand, 20 - lift);
+                    g.DrawLine(pen, hand - 1, 22 - lift, hand + 3, 16.5f - lift);
+                    g.DrawLine(pen, 3, 25, 15, 25);
                 }
-                else g.DrawLine(pen, 7 + frame * 3, 28, 17 + frame * 3, 28);
+                else
+                {
+                    float x = 5 + 2 * Math.Abs(frame - 5);
+                    g.DrawLine(pen, x, 28, x + 12, 28);
+                }
                 using var text = new Gdi.Drawing2D.GraphicsPath();
                 using var font = new Gdi.FontFamily("Segoe UI");
+                using var format = Gdi.StringFormat.GenericTypographic;
                 text.AddString(count.ToString(System.Globalization.CultureInfo.InvariantCulture), font,
-                    (int)Gdi.FontStyle.Bold, 26, Gdi.Point.Empty, Gdi.StringFormat.GenericTypographic);
+                    (int)Gdi.FontStyle.Bold, 26, Gdi.Point.Empty, format);
                 var bounds = text.GetBounds();
                 float scale = Math.Min((count < 10 ? 12 : 27) / bounds.Width, 20 / bounds.Height);
                 using var transform = new Gdi.Drawing2D.Matrix(scale, 0, 0, scale,
@@ -232,11 +247,11 @@ internal sealed partial class Desk
     void Notify(RoomPeer p)
     {
         var now = DateTimeOffset.UtcNow;
-        if (leaving || tray == null || !Ready || !p.Studying || currentStudy ||
-            p.Id == Roster.Me || !prefs.Alerts.Contains(p.Id) ||
-            !Roster.Members.Any(m => m.Id == p.Id && m.Studying) ||
-            prefs.LastAlert.TryGetValue(p.Id, out var last) && now - last < TimeSpan.FromHours(1)) return;
-        tray.ShowBalloonTip(5000, "StudyMeter", p.Name + "님이 공부를 시작했어요.", Forms.ToolTipIcon.None);
+        if (leaving || tray == null || !Ready || !p.Studying ||
+            !Roster.CanNotify(p.Id, prefs.Alerts.Contains(p.Id), currentStudy,
+                prefs.LastAlert.TryGetValue(p.Id, out var last) ? last : null, now)) return;
+        try { tray.ShowBalloonTip(5000, "StudyMeter", p.Name + "님이 공부를 시작했어요.", Forms.ToolTipIcon.None); }
+        catch (System.ComponentModel.Win32Exception) { return; }
         prefs.LastAlert[p.Id] = now;
         Save();
     }
@@ -295,7 +310,7 @@ internal sealed partial class Desk
         var root = Col(heading, Place(Pair(time, control), 0, 10, 0, 10),
             sunday ? null : Place(Meter(minutes / 480d, h: 5), 0, 0, 0, 10),
             Pair(Txt(target, 12.5, false, Muted), Txt(forecast, 12.5, false, nextDay ? Muted : Accent)),
-            Roster.Rooms.Count > 0 ? Place(RoomBoard(true), 0, 14) : null,
+            Roster.Rooms.Count > 0 ? Col(Rule(10), RoomBoard(true)) : null,
             Rule(10), Pair(open, IconBtn("\uE7E8", "StudyMeter 종료", () => _ = Quit(), 16)));
         var card = Card(root, 19);
         card.Width = 320;

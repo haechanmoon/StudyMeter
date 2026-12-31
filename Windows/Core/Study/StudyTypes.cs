@@ -85,7 +85,8 @@ public sealed class DayStats
     public int? GoalAt { get; }
     public int[] Hours => Hourly(StudyKind.Study);
     public int[] Hourly(StudyKind kind) => hourMs[(int)kind].Select(v => v / 60_000).ToArray();
-    public double[] ExactHours => hourMs[(int)StudyKind.Study].Select(ms => ms / 60000d).ToArray();
+    public double[] ExactHours => ExactHourly(StudyKind.Study);
+    public double[] ExactHourly(StudyKind kind) => hourMs[(int)kind].Select(ms => ms / 60000d).ToArray();
     public List<StudyActivity> Activities { get; }
     public List<StudyActivity> Sources { get; }
     public List<ChatTime> Chats => chatTimes.Value;
@@ -208,7 +209,7 @@ public sealed class WeekStats
         ShortDays = shorter.Length;
         LongStart = MeanStart(reached);
         ShortStart = MeanStart(shorter);
-        TodayPreview = studied.Length == 0 && elapsed.LastOrDefault() is { Start:not null } last && last.Day == today && last.Hours.Any(n=>n>0);
+        TodayPreview = studied.Length == 0 && elapsed.LastOrDefault() is { Start:not null } last && last.Day == today;
         var plotted = TodayPreview ? [store.Day(today)] : studied;
         PatternHours = new double[24];
         foreach (var d in plotted)

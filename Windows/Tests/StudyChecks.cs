@@ -46,6 +46,7 @@ public static class StudyChecks
             Conversations(Path.Combine(root,"titles"));
             Corrections(Path.Combine(root,"corrections"));
             Statistics(Path.Combine(root,"stats"));
+            FirstDayPreview(Path.Combine(root,"first"));
             Promotions(Path.Combine(root,"promotions"));
             Faults(Path.Combine(root,"faults"));
             Replays(Path.Combine(root,"replay"));
@@ -283,6 +284,20 @@ public static class StudyChecks
         var rows = new[]{new {Start=start*60_000,Ms=minutes*60_000,Kind=0,App="Anki",Domain="",TitleId=0}};
         File.WriteAllText(file,System.Text.Json.JsonSerializer.Serialize(new { Rows=rows }));
         return file;
+    }
+
+    private static void FirstDayPreview(string path)
+    {
+        // A minute can span multiple hour buckets, none individually a whole minute.
+        for (int hour = 1; hour < 24; ++hour)
+        foreach (int left in new[] { 1, 30, 59 })
+        {
+            using var meter = new StudyStore(Path.Combine(path, $"{hour}-{left}"));
+            Capture(meter, Monday, hour * 60 - 1, 60_000, Code, 60_000 - left * 1000);
+            var first = meter.Week(Monday, At(Monday, hour * 60 + 1));
+            Verify(first.TodayPreview && first.Days[0].Minutes == 1, "first minute across two hours");
+            Verify(Math.Abs(first.PatternHours.Sum() - 1) < 1e-8, "preview preserves subminute columns");
+        }
     }
 
     private static void Statistics(string path)

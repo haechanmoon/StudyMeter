@@ -27,7 +27,8 @@ internal sealed partial class Desk : Window
     readonly Border sideSlot = new(), mainSlot = new();
     RoomState Roster => fixture ?? cloud?.State ?? RoomState.Empty;
     RoomState? fixture;
-    bool compact => ActualWidth < 956 || ActualHeight < 670;
+    double RailWidth => Math.Round(Math.Clamp(188 + (ActualWidth - 820) * .15, 188, 223));
+    bool compact => ActualWidth - (railHidden ? 0 : RailWidth) < 733 || ActualHeight < (railHidden ? 716 : 676);
     bool railHidden, weekRanks, leaving, exited, backToWeek;
     int page;
     int? welcome;
@@ -47,21 +48,21 @@ internal sealed partial class Desk : Window
         this.folder = folder; this.demo = demo;
         prefs = Preferences.Load(Path.Combine(folder, "settings.json"));
         if (demo) { prefs = new Preferences { Onboarded = true }; }
-        if (!Ready) welcome = 0;
+        if (!Ready) welcome = Math.Clamp(prefs.OnboardingStep, 0, 3);
         store = new StudyStore(Path.Combine(folder, "History"), Launcher.Protect, Launcher.Read);
         if (!demo)
         {
             try { cloud = Launcher.Connect(folder); } catch (RoomException ex) { uiWarning = ex.Message; }
             if (cloud != null)
             {
-                cloud.Changed += () => Dispatcher.InvokeAsync(() => { if (!leaving) { DrawSide(); UpdateTray(); } });
+                cloud.Changed += () => Dispatcher.InvokeAsync(() => { if (!leaving) { ReconcileAlerts(); DrawSide(); UpdateTray(); } });
                 cloud.StudyStarted += p => Dispatcher.InvokeAsync(() => Notify(p));
             }
             store.Promoted += p => Dispatcher.InvokeAsync(() => { if (!leaving && IsVisible && IsActive && welcome == null) Celebrate(p); });
         }
         Width = 1060; Height = 746; MinWidth = 820; MinHeight = 540;
         Title = "StudyMeter"; FontFamily = Face; WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Icon = new BitmapImage(new Uri("pack://application:,,,/Assets/StudyMeter.ico"));
+        Icon = ApplicationIcon;
         UseLayoutRounding = true; SnapsToDevicePixels = true;
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, GlassFrameThickness = new Thickness(0), ResizeBorderThickness = new Thickness(6), UseAeroCaptionButtons = false, CornerRadius = new(0) });
         Content = shell;
@@ -73,11 +74,21 @@ internal sealed partial class Desk : Window
         KeyDown += (_, e) =>
         {
             if (!Ready || welcome != null) return;
-            if (Keyboard.Modifiers == ModifierKeys.Control)
+            if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
+            {
+                if (!e.IsRepeat) ToggleMeasurement();
+                e.Handled = true;
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.Control)
             {
                 if (e.Key is >= Key.D1 and <= Key.D3) Navigate((int)e.Key - (int)Key.D1);
                 if (e.Key == Key.B) { railHidden = !railHidden; Draw(); }
                 if (e.Key == Key.OemComma) Settings();
+                if (e.Key is Key.OemOpenBrackets or Key.OemCloseBrackets)
+                {
+                    MoveDate(e.Key == Key.OemOpenBrackets ? -1 : 1);
+                    e.Handled = true;
+                }
             }
         };
         Draw();
@@ -179,7 +190,7 @@ internal sealed partial class Desk : Window
         Background = shell.Background = Paper;
         shell.Children.Clear(); shell.ColumnDefinitions.Clear();
         bool side = !railHidden && welcome == null;
-        shell.ColumnDefinitions.Add(new() { Width = new(side ? Math.Clamp(ActualWidth * .21, 188, 223) : 0) });
+        shell.ColumnDefinitions.Add(new() { Width = new(side ? RailWidth : 0) });
         shell.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         if (side) { DrawSide(); shell.Children.Add(sideSlot); }
         DrawMain(); Grid.SetColumn(mainSlot, 1); shell.Children.Add(mainSlot);
@@ -188,11 +199,8 @@ internal sealed partial class Desk : Window
     {
         if (welcome is int step)
         {
-            var g = new Grid(); g.Children.Add(Welcome(step));
-            if (step is 1 or 2) { var skip = Link("건너뛰기", () => { welcome = 3; Draw(); }, Muted); skip.HorizontalAlignment = HorizontalAlignment.Right; skip.VerticalAlignment = VerticalAlignment.Top; g.Children.Add(Place(skip, 0, 36, 22)); }
-            var controls = WindowButtons(); controls.HorizontalAlignment = HorizontalAlignment.Right; controls.VerticalAlignment = VerticalAlignment.Top;
-            var strip = Box(controls); strip.Height = 34; strip.VerticalAlignment = VerticalAlignment.Top;
-            DragSurface(strip); g.Children.Add(strip); mainSlot.Child = g; return;
+            mainSlot.Child = Welcome(step);
+            return;
         }
         var grid = new DockPanel();
         var head = TitleBar(); DockPanel.SetDock(head, Dock.Top); grid.Children.Add(head);
@@ -202,7 +210,7 @@ internal sealed partial class Desk : Window
             Place(note, compact ? 20 : 34, 0, 24, 3); DockPanel.SetDock(note, Dock.Top); grid.Children.Add(note);
         }
         var content = page == 0 ? TodayPage() : page == 1 ? History() : Weekly();
-        grid.Children.Add(Place(content, compact ? 21 : 34, 0, compact ? 21 : 34, compact ? 18 : 30));
+        grid.Children.Add(Place(content, compact ? 26 : 34, 0, compact ? 26 : 34, compact ? 18 : 30));
         mainSlot.Child = grid;
     }
     void DrawSide()
@@ -211,20 +219,20 @@ internal sealed partial class Desk : Window
         var rail = new DockPanel();
         var hide = IconBtn("\uE700", "접기 (Ctrl+B)", () => { railHidden = true; Draw(); });
         hide.HorizontalAlignment = HorizontalAlignment.Right;
-        var bar = Box(hide); bar.Height = compact ? 43 : 55; DragSurface(bar);
+        var bar = Box(hide); bar.Height = compact ? 50 : 60; DragSurface(bar);
         var menu = Col(bar);
         string[] labels = ["오늘", "일별 기록", "주간 통계"], codes = ["\uE916", "\uE787", "\uE9D2"];
         for (int i = 0; i < 3; i++)
         {
             int index = i;
-            menu.Children.Add(Place(Btn(Row(Sym(codes[i], 16, page == i ? Accent : Ink), Place(Txt(labels[i], compact ? 13.5 : 14.5, page == i), 13)), () => Navigate(index), labels[i],
+            menu.Children.Add(Place(Btn(Row(Sym(codes[i], compact ? 14.5 : 15.5, page == i ? Paint(0x4b48cd, 0xb4b4ff) : Paint(0x414247, 0xcdced4)), Place(Txt(labels[i], compact ? 13.5 : 14.5, page == i, Paint(0x252529, 0xeeeeef)), 16)), () => Navigate(index), labels[i],
                 page == i ? Pick : null, compact ? 34 : 38, 8, true), 0, 0, 0, 3));
         }
         DockPanel.SetDock(menu, Dock.Top); rail.Children.Add(menu);
         var bottom = Col(Rule(7), Pair(Profile(), IconBtn("\uE713", "설정", Settings, 16), 4));
         DockPanel.SetDock(bottom, Dock.Bottom); rail.Children.Add(bottom);
         rail.Children.Add(Place(RoomBoard(false), 3, compact ? 9 : 15, 3));
-        sideSlot.Child = Box(Place(rail, compact ? 9 : 13, 0, compact ? 9 : 13, 13), Rail, 0);
+        sideSlot.Child = Box(Place(rail, compact ? 8 : 13, 0, compact ? 8 : 13, 13), Rail, 0);
     }
     void Zoom() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void DragSurface(FrameworkElement bar)
@@ -233,6 +241,26 @@ internal sealed partial class Desk : Window
     }
     FrameworkElement WindowButtons() => Row(IconBtn("\uE921", "최소화", () => WindowState = WindowState.Minimized, 12),
         IconBtn(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "창 크기", Zoom, 12), IconBtn("\uE8BB", "트레이로 닫기", Hide, 12));
+    void MoveDate(int shift)
+    {
+        DateOnly min = new(2000, 1, 3);
+        if (page == 2)
+        {
+            var now = StudyStore.Monday(today);
+            var newWeek = shift == 0 ? now : week.AddDays(7 * shift);
+            if (newWeek < min || newWeek > now) return;
+            week = newWeek;
+        }
+        else
+        {
+            var newDay = shift == 0 ? today : day.AddDays(shift);
+            if (newDay < min || newDay > today) return;
+            day = newDay;
+            if (page == 0 && day != today) page = 1;
+            ShowHeatDate();
+        }
+        Draw();
+    }
     FrameworkElement TitleBar()
     {
         var title = Row(railHidden ? Place(IconBtn("\uE700", "사이드바", () => { railHidden = false; Draw(); }), 0, 0, 12) : null,
@@ -240,21 +268,16 @@ internal sealed partial class Desk : Window
             backToWeek ? Place(Link("‹ 주간 통계로", () => { page = 2; backToWeek = false; Draw(); }), 12) : null);
         var text = page == 2 ? SpanText(week, week.AddDays(6)) : FullDate(day);
         bool current = page == 2 ? week >= StudyStore.Monday(StudyStore.Today) : day >= StudyStore.Today;
-        void Move(int shift)
-        {
-            if (shift < 0 && (page == 2 ? week : day) <= new DateOnly(2000, 1, 3)) return;
-            if (page == 2) week = shift == 0 ? StudyStore.Monday(StudyStore.Today) : week.AddDays(7 * shift);
-            else { day = shift == 0 ? StudyStore.Today : day.AddDays(shift); ShowHeatDate(); }
-            DrawMain();
-        }
-        var next = IconBtn("\uE76C", "다음", () => Move(1), 12); next.IsEnabled = !current;
+        var next = IconBtn("\uE76C", "다음", () => MoveDate(1), 12); next.IsEnabled = !current;
         var date = Btn(Txt(text, 14, true), PickDate, "날짜 찾기");
         var dbl = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         dbl.Tick += (_, _) => { dbl.Stop(); PickDate(); };
         date.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; if (e.ClickCount >= 2) { dbl.Stop(); Zoom(); } else dbl.Start(); };
-        var right = Row(!current ? Link(page == 2 ? "이번 주" : "오늘", () => Move(0)) : null, IconBtn("\uE76B", "이전", () => Move(-1), 12), date, next,
+        var picker = Btn(Row(Sym("\uE787", 13, Muted), Place(Txt("날짜 찾기", 13, true, Muted), 6)), PickDate, "날짜 찾기");
+        UIElement controls = page == 1 ? picker : Row(!current ? Link(page == 2 ? "이번 주" : "오늘", () => MoveDate(0)) : null, IconBtn("\uE76B", "이전", () => MoveDate(-1), 12), date, next);
+        var right = Row(controls,
             railHidden ? Profile() : null, railHidden ? IconBtn("\uE713", "설정", Settings) : null, Place(WindowButtons(), 14));
-        var bar = Box(Place(Pair(title, right), compact ? 21 : 34, 0, 10)); bar.Height = compact ? 54 : 64; DragSurface(bar); return bar;
+        var bar = Box(Place(Pair(title, right), compact ? 26 : 34, 0, 10)); bar.Height = compact ? 54 : 64; DragSurface(bar); return bar;
     }
     void PickDate()
     {
@@ -271,8 +294,8 @@ internal sealed partial class Desk : Window
         {
             if (picker.SelectedDate is DateTime d && d.Year > 1)
             {
-                if (page == 2) week = StudyStore.Monday(DateOnly.FromDateTime(d)); else { day = DateOnly.FromDateTime(d); ShowHeatDate(); }
-                w.Close(); DrawMain();
+                if (page == 2) week = StudyStore.Monday(DateOnly.FromDateTime(d)); else { day = DateOnly.FromDateTime(d); if (page == 0 && day != today) page = 1; ShowHeatDate(); }
+                w.Close(); Draw();
             }
         };
         w.Content = Box(picker, Brushes.White, 0, 12); w.ShowDialog();

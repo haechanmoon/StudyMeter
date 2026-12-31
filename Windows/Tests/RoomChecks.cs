@@ -36,6 +36,7 @@ public static class RoomChecks
         checks = 0;
         Projection();
         await Interactions();
+        await AlertCooldown();
         await Network();
         Console.WriteLine($"PASS room sharing, local aging, permission boundaries, ranks and reconnect ({checks} checks)");
     }
@@ -221,6 +222,47 @@ public static class RoomChecks
             await Task.Delay(Timeout.Infinite, token);
         }
         public void Dispose() { }
+    }
+
+    private static async Task AlertCooldown()
+    {
+        var mock = new SimulatedNetwork();
+        await using var c = new RoomClient(mock);
+        bool enabled = false;
+        int transitions = 0, requests = 0;
+        DateTimeOffset? sent = null;
+        var now = DateTimeOffset.UtcNow;
+        c.StudyStarted += p =>
+        {
+            transitions++;
+            if (!c.State.CanNotify(p.Id, enabled, false, sent, now)) return;
+            requests++;
+            sent = now;
+        };
+        await c.JoinAsync("가온", "CAFE1234", "room");
+        await Eventually(() => mock.Calls.Contains("read"), "initial alert reconciliation");
+        await c.FlushAsync();
+        async Task Peer(bool studying)
+        {
+            mock.Active = studying;
+            mock.Signal!("a", false);
+            await Eventually(() => c.State.Members.Single().Studying == studying, "peer alert transition");
+            await c.FlushAsync(); // Wait for the corresponding StudyStarted handler.
+        }
+        await Peer(true);
+        Verify(transitions == 1 && requests == 0 && sent == null, "muted starts do not consume cooldown");
+        await Peer(false);
+        enabled = true;
+        await Peer(true);
+        Verify(transitions == 2 && requests == 1 && sent == now, "first enabled start after muted start");
+        await Peer(false);
+        Verify(!c.State.CanNotify("a", true, false, null, now), "no delayed banner for a stopped peer");
+        await Peer(true);
+        Verify(transitions == 3 && requests == 1, "a sent alert suppresses the following start");
+        Verify(!c.State.CanNotify("a", true, false, sent, now.AddHours(1).AddTicks(-1)) &&
+            c.State.CanNotify("a", true, false, sent, now.AddHours(1)), "one-hour boundary");
+        Verify(!c.State.CanNotify("a", true, true, null, now) &&
+            !RoomState.Empty.CanNotify("a", true, false, null, now), "no interruption or removed member");
     }
 
     private static async Task Interactions()

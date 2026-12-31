@@ -58,6 +58,7 @@ internal sealed partial class Desk
             using var dest = File.Create(Path.Combine(destination, name + ".png")); png.Save(dest);
             Require(dest.Length > 900, "empty screen " + name);
         }
+        Require(Icon is BitmapFrame { PixelWidth: >= 256 }, "high resolution icon");
         Dark = false;
         Draw(); Shot("empty");
         for (int i = 0; i < 4; i++) { welcome = i; Draw(); Shot($"intro-{i + 1}"); }
@@ -80,7 +81,12 @@ internal sealed partial class Desk
             target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         prefs.Onboarded = false; welcome = 0; Draw();
-        Click("시작하기"); Click("다음"); Click("다음"); Click("측정 시작");
+        Click("건너뛰기"); Require(welcome == 3 && !prefs.Running, "skip without starting");
+        Click("이전"); Click("이전"); Click("이전"); Require(welcome == 0, "return to introduction");
+        Click("시작하기"); Require(welcome == 1 && prefs.OnboardingStep == 1, "permission step");
+        Click("계속하기"); Require(welcome == 2 && !prefs.Camera && !prefs.Ocr, "private by default");
+        Click("계속하기"); Require(welcome == 3 && !prefs.Running, "confirmation step");
+        Click("측정 시작");
         Require(Ready && prefs.Running && welcome == null, "setup");
         Click("측정 정지"); Require(!prefs.Running, "pause");
         Click("주간 통계"); Click("이전"); Click("이번 주");
@@ -106,8 +112,25 @@ internal sealed partial class Desk
         var stats = store.Day(today);
         Require(stats.Chats.Count == 2 && stats.Minutes >= 100, "Chat time by title");
         store.Flush();
+        // Continue with visual checks even when this test host has no user
+        // protection provider. The final status must still fail in that case.
+        string? storageIssue = store.Complete ? null : "sample history could not be saved";
+        try
+        {
+            byte[] sample = [20, 5, 12, 8];
+            var sealedSample = Launcher.Protect(sample);
+            if (!Launcher.Read(sealedSample).SequenceEqual(sample))
+                storageIssue = "user protection round trip";
+        }
+        catch (Exception err) { storageIssue = $"user protection unavailable ({err.GetType().Name}, {err.HResult:X8})"; }
         using (var reopened = new StudyStore(Path.Combine(folder, "History"), Launcher.Protect, Launcher.Read))
-            Require(reopened.Day(today).Chats.SequenceEqual(stats.Chats), "protected title recovery");
+        {
+            var saved = reopened.Day(today);
+            if (saved.Unreadable || saved.StudyMs != stats.StudyMs) storageIssue ??= "reopening the saved day";
+            if (!saved.Chats.SequenceEqual(stats.Chats))
+                storageIssue ??= store.Error != null ? "title protection on write" :
+                    reopened.Error != null ? "title protection on read" : "protected title totals";
+        }
         var peers = new RoomPeer[]{
             new("a","하린",376,1865,719_567_000,"study",35,DateTimeOffset.UtcNow),
             new("b","유진",254,1504,108_000_000,"rest",null,DateTimeOffset.UtcNow),
@@ -144,19 +167,34 @@ internal sealed partial class Desk
             }
             SelectRoom(null, true); SelectRoom("1", false);
             Shot(theme + "-tray", TrayPanel(), 320);
-            Shot(theme + "-tier", Box(TierView(), Paper, 0, 20), 448);
-            Shot(theme + "-settings", SettingsView(this), 470);
-            Shot(theme + "-alerts", RoomPreferencesView(this), 436);
+            Shot(theme + "-tier", TierView(), 212);
+            Shot(theme + "-settings", SettingsView(this), 500);
+            Shot(theme + "-alerts", RoomPreferencesView(this), 448);
             Shot(theme + "-rules", Box(SitesView(this), Paper, 0, 22), 524);
             Shot(theme + "-minutes", Box(MinuteView(day), Paper, 0, 22), 766);
             Shot(theme + "-edit", Box(EditView(this, day, stats.Activities.First(a => !a.IsChat)), Paper, 0, 22), 424);
             Shot(theme + "-create", Box(RoomFormView(this, false), Paper, 0, 24), 408);
             Shot(theme + "-join", Box(RoomFormView(this, true), Paper, 0, 24), 408);
         }
-        for (int i = 0; i < 30; i++)
+        railHidden = false; weekRanks = false; page = 0; Draw(); UpdateLayout();
+        CheckProfileMotion();
+        CheckRoomMotion();
+        var costs = new List<double>();
+        for (int i = 0; i < 100; i++)
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             railHidden = i % 2 == 0; page = i % 3; Draw(); UpdateLayout();
+            costs.Add(clock.Elapsed.TotalMilliseconds);
             Require(shell.Children.Count == (railHidden ? 1 : 2), "sidebar switch");
         }
+        costs.Sort();
+        File.WriteAllLines(Path.Combine(destination, "checks.txt"), [
+            "Onboarding: skip, back, persist progress, camera and OCR off, confirm, start and stop.",
+            "Tier: 200ms hover, intermediate animation, reverse, leave, pin/unpin, reduced motion.",
+            "Rooms: hover, focus, room switching, tray motion, ranks, dates, navigation.",
+            FormattableString.Invariant($"Navigation and layout (100 samples, ms): median {costs[49]:0.0}, p95 {costs[94]:0.0}, peak {costs[^1]:0.0}"),
+            storageIssue ?? "Protected title storage passed."
+        ]);
+        Require(storageIssue == null, storageIssue ?? "protected storage");
     }
 }

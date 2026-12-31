@@ -12,6 +12,7 @@ namespace StudyMeter;
 internal sealed class Preferences
 {
     public bool Onboarded { get; set; }
+    public int OnboardingStep { get; set; }
     public bool Running { get; set; }
     public bool Camera { get; set; }
     public string? Device { get; set; }

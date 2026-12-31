@@ -3,7 +3,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
+using System.Windows.Automation;
+using System.Windows.Threading;
 using System.Windows.Controls.Primitives;
 using static StudyMeter.UI;
 
@@ -36,54 +37,209 @@ internal sealed partial class Desk
         }
         Options(anchor, options);
     }
+    // Only trim preferences after a confirmed snapshot. Until the first
+    // response, or while offline, an empty list is not evidence of removal.
+    void ReconcileAlerts()
+    {
+        var r = Roster;
+        if (demo || r.Me.Length == 0 || r.Error != null) return;
+        var members = r.Members.Select(p => p.Id).ToHashSet();
+        int removed = prefs.Alerts.RemoveWhere(id => !members.Contains(id));
+        foreach (var id in prefs.LastAlert.Keys.Where(id => !members.Contains(id)).ToArray())
+        {
+            prefs.LastAlert.Remove(id);
+            removed++;
+        }
+        if (removed > 0) Save();
+    }
+
+    FrameworkElement RankPeriodSwitch()
+    {
+        var options = new UniformGrid { Rows = 1 };
+        foreach (bool weekly in new[] { false, true })
+        {
+            bool selected = weekRanks == weekly;
+            string label = weekly ? "이번 주" : "오늘";
+            var button = Btn(Txt(label, 12, selected, selected ? Ink : Muted), () =>
+            {
+                if (weekly == weekRanks) return;
+                weekRanks = weekly;
+                lastRank.Clear();
+                DrawSide();
+                UpdateTray();
+            }, label + " 공부 순위" + (selected ? ", 선택됨" : ""),
+                selected ? Paint(0xffffff, 0x404047) : null, 24, 3);
+            button.ToolTip = (weekly ? "월요일 " : "") + "새벽 5시부터 합산한 순위";
+            options.Children.Add(button);
+        }
+        return Box(options, Paint(0xe9e9ed, 0x28282e), 8, 2);
+    }
+
     FrameworkElement RoomBoard(bool popup)
     {
         var r = Roster;
         var active = r.Rooms.FirstOrDefault(item => item.Id == (popup ? menuRoom : prefs.Room)) ?? (popup ? null : r.Rooms.FirstOrDefault());
         var layout = new DockPanel();
         var top = Col();
-        if (!popup)
+        if (r.Error != null) top.Children.Add(Link("다시 연결", async () =>
         {
-            var add = IconBtn("\uE710", "스터디방 추가", () => { }, 14);
-            add.Click += (_, _) => Options(add, [("스터디방 만들기", () => RoomForm(false)), ("초대 코드로 참여", () => RoomForm(true))]);
-            top.Children.Add(Pair(Txt("스터디방", 13, true, Muted), add));
-        }
-        if (r.Error != null) top.Children.Add(Link("다시 연결", async () => { try { if (cloud != null) await cloud.RefreshAsync(); } catch (RoomException ex) { Popup("스터디방", Txt(ex.Message, 14, false, Muted, true)); } }, WarningInk));
+            try { if (cloud != null) await cloud.RefreshAsync(); }
+            catch (RoomException ex) { Popup("스터디방", Txt(ex.Message, 14, false, Muted, true)); }
+        }, WarningInk));
         if (!popup && active == null)
         {
-            if (top.Children.Count > 0) top.Children.RemoveAt(0);
-            top.Children.Insert(0, Place(Row(Sym("\uE716", 15, Muted), Place(Txt("스터디방", 14, true), 7)), 2, 8, 0, 10));
-            top.Children.Add(Btn(Pair(Txt("방 만들기", 13.5, true), Sym("\uE710", 13, Muted)), () => RoomForm(false), "스터디방 만들기", Paper, 36, 10, true));
-            top.Children.Add(Place(Btn(Pair(Txt("초대 코드로 참여", 13, true, Muted), Sym("\uE76C", 11, Muted)), () => RoomForm(true), "초대 코드로 참여", null, 36, 9, true), 0, 3));
+            top.Children.Add(Place(Txt("스터디방", compact ? 12.5 : 13, true, Muted), 9, 7, 0, 7));
+            top.Children.Add(Btn(Row(Sym("\uE710", 14, Muted), Place(Txt("방 만들기", 13.5, true), 8)),
+                () => RoomForm(false), "스터디방 만들기", null, 36, 8, true));
+            top.Children.Add(Btn(Row(Sym("\uE72A", 14, Muted), Place(Txt("초대 코드로 참여", 13.5, true), 8)),
+                () => RoomForm(true), "초대 코드로 참여", null, 36, 8, true));
             return top;
         }
+
+        var rows = r.Ranks(active?.Id, weekRanks, store.Day(today).Minutes, store.WeekMinutes(today),
+            store.Complete ? store.Tier.Units : null, currentStudy, store.RunMinutes);
         var name = active?.Name ?? "전체 멤버";
-        var selector = Btn(Pair(Pair(Sym("\uE716", 15, Muted), Txt(name, 14, true), 7, true), Sym("\uE70D", 11, Muted), 5), () => { }, name, null, 34, 2, true);
+        bool canInvite = active != null && (active.AllowInvites || active.Owner == r.Me);
+        var selector = Btn(Pair(Txt(name, compact || popup ? 12.5 : 13, true, Muted), Sym("\uE70D", 10, Muted), 4),
+            () => { }, "스터디방 전환, " + name, null, 30, 5, true);
+        selector.HorizontalAlignment = HorizontalAlignment.Left;
+        selector.ToolTip = popup ? "스터디방별 순위 보기" : "방 전환, 만들기 또는 코드로 참여";
         selector.Click += (_, _) => SwitchRoom(selector, active, popup);
-        top.Children.Add(selector);
-        if (!popup) top.Children.Add(Place(Segment(["오늘", "이번 주"], weekRanks ? 1 : 0, index => { weekRanks = index == 1; DrawSide(); UpdateTray(); }), 0, 6, 0, 8));
-        DockPanel.SetDock(top, Dock.Top); layout.Children.Add(top);
+        if (popup)
+        {
+            var period = RankPeriodSwitch();
+            period.Width = 136;
+            top.Children.Add(Place(Pair(selector, period, 6), 0, 0, 0, 6));
+        }
+        else
+        {
+            top.Children.Add(canInvite
+                ? Pair(selector, IconBtn("\uE8FA", "멤버 초대", () => Invite(active!.Id), 16), 4)
+                : selector);
+            if (rows.Count > 0) top.Children.Add(Place(RankPeriodSwitch(), 0, 3, 0, 5));
+        }
+        DockPanel.SetDock(top, Dock.Top);
+        layout.Children.Add(top);
         var list = Col();
-        var rows = r.Ranks(active?.Id, weekRanks, store.Day(today).Minutes, store.WeekMinutes(today), store.Complete ? store.Tier.Units : null, currentStudy, store.RunMinutes);
         foreach (var item in rows) list.Children.Add(Member(item, popup));
         if (rows.Count == 0)
         {
-            list.Children.Add(Place(Center(Txt("아직 다른 멤버가 없어요.", 12, false, Muted)), 0, 16));
-            if (active != null && !popup && (active.AllowInvites || active.Owner == r.Me)) list.Children.Add(Center(Link("초대 코드 보기", () => Invite(active.Id))));
+            list.Children.Add(!popup && canInvite
+                ? Center(Link("초대 코드 보기", () => Invite(active!.Id)))
+                : Center(Place(Txt("아직 다른 멤버가 없어요.", 12, false, Muted), 0, 8)));
         }
-        if (!popup && active != null)
-        {
-            var canInvite = active.Owner == r.Me || active.AllowInvites;
-            var link = canInvite ? Link("멤버 초대", () => Invite(active.Id), Muted, 12.5) : Link("멤버 보기", () => Manage(active.Id), Muted, 12.5);
-            if (rows.Count > 0) list.Children.Add(Center(link));
-        }
-        layout.Children.Add(Scroll(list, popup ? 248 : double.PositiveInfinity)); return layout;
+        layout.Children.Add(Scroll(list, popup ? 230 : double.PositiveInfinity));
+        return layout;
     }
+
+    // Expand outside the list so hovering a member never shifts a row or
+    // scrolls their neighbours. Keep only one short delay per active hover.
+    sealed class MemberPeek : System.Windows.Controls.Primitives.Popup
+    {
+        readonly DispatcherTimer delay = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(200) };
+        internal AnimationClock? Entrance { get; private set; }
+
+        public MemberPeek(Button button, Border card)
+        {
+            PlacementTarget = button;
+            Placement = PlacementMode.Right;
+            AllowsTransparency = true;
+            IsHitTestVisible = false;
+            Child = card;
+            button.Tag = this;
+            button.ToolTip = null;
+            void Close()
+            {
+                delay.Stop();
+                IsOpen = false;
+                card.ApplyAnimationClock(OpacityProperty, null);
+                Entrance = null;
+            }
+            void Open()
+            {
+                delay.Stop();
+                if (IsOpen || !button.IsVisible || !button.IsEnabled) return;
+                Entrance = Reveal(card, Motion);
+                IsOpen = true;
+            }
+            delay.Tick += (_, _) => Open();
+            button.MouseEnter += (_, _) => { if (!IsOpen) delay.Start(); };
+            button.MouseLeave += (_, _) => Close();
+            button.GotKeyboardFocus += (_, _) => { if (!button.IsMouseOver) Open(); };
+            button.LostKeyboardFocus += (_, _) => Close();
+            button.Unloaded += (_, _) => Close();
+            button.IsVisibleChanged += (_, _) => { if (!button.IsVisible) Close(); };
+            button.Click += (_, _) => Close();
+            button.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape && IsOpen) { Close(); e.Handled = true; }
+            };
+        }
+
+        internal static AnimationClock? Reveal(UIElement card, bool animate)
+        {
+            if (!animate) return null;
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(155))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            var clock = (AnimationClock)fade.CreateClock(true);
+            card.ApplyAnimationClock(OpacityProperty, clock);
+            return clock;
+        }
+    }
+
+    static void ShowMemberDetails(Button button, RoomPeer p, string duration)
+    {
+        if (p.TierUnits is not long units)
+        {
+            button.ToolTip = p.StatusText;
+            return;
+        }
+        var tier = new StudyTier(units);
+        var detail = Pair(Crest(tier, 36),
+            Col(Txt(p.Name, 14, true), Txt(tier.Name, 11.75, true, Muted), Place(Meter(tier.Progress, null, 2), 0, 3)), 9, true);
+        var totals = Col(Txt(duration, 13, true), Txt(p.StatusText, 11.5, true, p.Studying ? Grass : Muted));
+        foreach (TextBlock child in totals.Children) child.TextAlignment = TextAlignment.Right;
+        var card = Box(Pair(detail, totals, 9), Paper, 12, 10, Stroke);
+        card.Width = p.Studying ? 280 : 250;
+        _ = new MemberPeek(button, card);
+    }
+
+    static TextBlock RankDuration(RoomRank item, bool small)
+    {
+        bool dim = item.Person.State == "offline" || !item.Minutes.HasValue;
+        var number = Txt("", small ? 13 : 14, true, item.IsMe ? Accent : dim ? Muted : Ink);
+        System.Windows.Documents.Typography.SetNumeralAlignment(number, FontNumeralAlignment.Tabular);
+        void Part(int value, string unit, bool pad = false)
+        {
+            number.Inlines.Add(value.ToString(pad ? "00" : "0"));
+            number.Inlines.Add(new System.Windows.Documents.Run(unit)
+            {
+                FontSize = small ? 10.5 : 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = item.IsMe ? Accent : Muted
+            });
+        }
+        if (item.Minutes is int m)
+        {
+            if (m >= 60) Part(m / 60, m % 60 == 0 ? "시간" : "시간 ");
+            if (m < 60 || m % 60 != 0) Part(m % 60, "분", m >= 60);
+        }
+        else number.Text = "—";
+        return number;
+    }
+
     FrameworkElement Member(RoomRank item, bool popup)
     {
         var p = item.Person;
-        var rank = Txt(item.Rank?.ToString() ?? "–", 12.5, true, item.IsMe ? Accent : Muted); rank.Width = 16;
-        var title = Txt(p.Name + (item.IsMe ? "  나" : ""), 13, true);
+        bool small = popup || compact;
+        var rank = Txt(item.Rank?.ToString() ?? "", small ? 12 : 12.5, item.IsMe, item.IsMe ? Accent : Muted);
+        rank.Width = 17;
+        rank.TextAlignment = TextAlignment.Center;
+        var title = Txt(p.Name, small ? 13 : 14, item.IsMe, p.State == "offline" ? Muted : Ink);
+        var duration = item.Minutes is int min ? Duration(min) : "—";
         var pen = Sym("\uE70F", 11, Grass);
         if (p.Studying && Motion)
         {
@@ -94,17 +250,17 @@ internal sealed partial class Desk
                 RepeatBehavior = RepeatBehavior.Forever
             });
         }
-        var body = Col(Pair(title, Txt(item.Minutes is int min ? Duration(min) : "—", 12.5, true, item.IsMe ? Accent : Muted), 3),
-            p.Studying ? Place(Row(pen, Place(Txt("공부 중", 11.5, true, Grass), 3)), 0, 3) : null);
-        var outer = Col(Pair(rank, body, 2, true));
-        if (p.TierUnits is long units)
-        {
-            var t = new StudyTier(units);
-            var extra = Place(Pair(Crest(t, 21), Col(Txt(t.Name, 11.5, true, Muted), Place(Meter(t.Progress, null, 3), 0, 3)), 6, true), 17, 6);
-            extra.Visibility = Visibility.Collapsed; outer.Children.Add(extra);
-            outer.MouseEnter += (_, _) => { extra.Visibility = Visibility.Visible; Fade(extra); };
-            outer.MouseLeave += (_, _) => extra.Visibility = Visibility.Collapsed;
-        }
+        FrameworkElement name = item.IsMe && p.Name != "나" ? Pair(title, Txt("나", 11.5, true, Accent), 3) : title;
+        name.HorizontalAlignment = HorizontalAlignment.Left;
+        var state = Row(p.Studying ? pen : null,
+            Place(Txt(p.Studying ? "공부 중" : p.StatusText, small ? 11.5 : 12, false, p.Studying ? Grass : Muted), p.Studying ? 3 : 0));
+        var body = Col(Pair(name, RankDuration(item, small), 4), Place(state, 0, 2));
+        var outer = Pair(rank, body, small ? 9 : 12, true);
+        var rankLabel = item.Rank is int n ? $"{n}위" : "순위 없음";
+        var tierLabel = p.TierUnits is long points ? new StudyTier(points) : null;
+        string spoken = (item.IsMe ? "내 순위, " : "") + p.Name + ", " + rankLabel + ", " +
+            (weekRanks ? "이번 주 " : "오늘 ") + (item.Minutes.HasValue ? duration : "시간 미공유") + ", " + p.StatusText;
+        if (tierLabel != null) spoken += $", {tierLabel.Name}, 진행률 {tierLabel.Progress:P0}";
         var b = Btn(outer, () =>
         {
             if (popup) { HideTray(); OpenDesk(); }
@@ -117,8 +273,9 @@ internal sealed partial class Desk
                 Place(Pair(Txt("이번 주"), Txt(p.WeekMinutes is int w ? Duration(w) : "—", 14, true)), 0, 9, 0, 16),
                 Center(Cmd(label, () => { if (!prefs.Alerts.Add(p.Id)) prefs.Alerts.Remove(p.Id); Save(); h.Close(); }, false))), Paper, 0, 20);
             h.ShowDialog();
-        }, p.Name + "   " + p.StatusText, item.IsMe ? Paint(0xe9e9fc, 0x31314d) : null, double.NaN, 6, true);
-        b.Padding = new(6, 7, 6, 7); b.MinHeight = 36;
+        }, spoken, null, small ? 46 : 52, 6, true);
+        AutomationProperties.SetHelpText(b, item.IsMe ? "닉네임과 공부 시작 알림" : "멤버 상세와 공부 시작 알림");
+        ShowMemberDetails(b, p, duration);
         if (!popup && item.Rank is int now)
         {
             if (lastRank.TryGetValue(p.Id, out int prior) && prior != now && Motion)
@@ -145,37 +302,83 @@ internal sealed partial class Desk
     }
     FrameworkElement RoomFormView(Window host, bool join)
     {
-        var nickname = Entry(Roster.Name, 20); var input = Entry("", join ? 12 : 24);
+        bool needsName = string.IsNullOrWhiteSpace(Roster.Name);
+        var nickname = Entry(Roster.Name, 64);
+        var input = Entry("", join ? 20 : 64);
         if (join) input.CharacterCasing = CharacterCasing.Upper;
-        System.Windows.Automation.AutomationProperties.SetName(input, join ? "초대 코드" : "방 이름");
-        System.Windows.Automation.AutomationProperties.SetName(nickname, "내 닉네임");
-        var subtitle = HelpText(join ? "받은 코드를 입력하고 방을 확인해 주세요." : "함께 공부할 사람을 초대해 보세요.");
-        var hint = Txt("", 13, false, WarningInk, true); var preview = Box(null, Quiet, 9, 12); preview.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetName(input, join ? "초대 코드" : "방 이름");
+        AutomationProperties.SetName(nickname, "내 닉네임");
+        var hint = Txt("", 13, false, WarningInk, true);
+        AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
+        var preview = Box(null, Quiet, 9, 12);
+        var nameEntry = Col(Place(Txt("내 닉네임", 13, true), 0, 12, 0, 7), nickname);
+        var notice = Place(HelpText("닉네임, 티어, 공부 상태와 오늘·이번 주 공부 시간을 멤버와 공유해요."), 0, 14);
         RoomPreview? target = null;
-        var button = Cmd("", () => { }); var area = Box(null);
-        void Reset()
+        var submit = Box(null);
+        var button = Cmd("", () => { });
+        void Validate()
         {
-            target = null; preview.Visibility = Visibility.Collapsed;
-            button = Cmd(join ? "방 확인" : "만들기", () => _ = Submit()); button.IsDefault = true;
-            area.Child = button; hint.Text = "";
+            var value = input.Text.Trim();
+            string error = "";
+            if (join)
+            {
+                string code = string.Concat(value.Where(c => c != '-' && !char.IsWhiteSpace(c)));
+                if (value != "" && (code.Length != 8 || !code.All(char.IsAsciiHexDigit)))
+                    error = "숫자와 영문 A~F로 된 8자리를 확인해 주세요.";
+                if (target?.Count >= 10) error = "방 정원이 다 찼어요.";
+                if (target != null && Roster.Rooms.Any(r => r.Id == target.Id)) error = "이미 참여 중인 방이에요.";
+            }
+            else if (value.EnumerateRunes().Count() > 24 || value.Any(char.IsControl))
+                error = "방 이름은 24자까지 쓸 수 있어요.";
+            else if (Roster.Rooms.Any(r => r.Name.Equals(value, StringComparison.OrdinalIgnoreCase)))
+                error = "참여 중인 방과 이름이 같아요. 다른 이름을 써 주세요.";
+            bool joining = !join || target != null;
+            var name = (needsName ? nickname.Text : Roster.Name).Trim();
+            if (joining && (name.EnumerateRunes().Count() > 20 || name.Any(char.IsControl))) error = "닉네임은 20자까지 쓸 수 있어요.";
+            hint.Text = error;
+            button.IsEnabled = value.Length > 0 && (!joining || name.Length > 0) && error == "";
+        }
+        void Stage(RoomPreview? room)
+        {
+            target = room;
+            preview.Visibility = room == null ? Visibility.Collapsed : Visibility.Visible;
+            nameEntry.Visibility = needsName && (!join || room != null) ? Visibility.Visible : Visibility.Collapsed;
+            notice.Visibility = join && room == null ? Visibility.Collapsed : Visibility.Visible;
+            button = Cmd(room != null ? "참여하기" : join ? "방 확인" : "만들기", () => _ = Submit());
+            button.IsDefault = true;
+            submit.Child = button;
+            Validate();
         }
         async Task Submit()
         {
-            if (!host.IsEnabled || cloud == null) return;
-            host.IsEnabled = false; hint.Text = ""; string? invite = null;
+            if (!host.IsEnabled || cloud == null || !button.IsEnabled) return;
+            host.IsEnabled = false;
+            hint.Text = "";
+            string? invite = null;
             try
             {
                 if (join && target == null)
                 {
-                    target = await cloud.PreviewAsync(input.Text);
+                    var room = await cloud.PreviewAsync(input.Text);
                     if (!host.IsVisible) return;
-                    preview.Child = Col(Txt(target.Name, 16, true), Place(HelpText($"방장 {target.OwnerName}    멤버 {target.Count}명"), 0, 5));
-                    preview.Visibility = Visibility.Visible;
-                    button = Cmd("참여하기", () => _ = Submit()); button.IsDefault = true; area.Child = button;
-                    nickname.Focus(); return;
+                    preview.Child = Col(Txt(room.Name, 16, true), Place(HelpText($"방장 {room.OwnerName}    멤버 {room.Count}명"), 0, 5));
+                    Stage(room);
+                    host.IsEnabled = true;
+                    if (needsName) nickname.Focus(); else if (button.IsEnabled) button.Focus();
+                    return;
                 }
-                if (target != null) { await cloud.JoinAsync(nickname.Text, input.Text, target.Id); SelectRoom(target.Id, false); }
-                else { var room = await cloud.CreateAsync(nickname.Text, input.Text); invite = room.Id; SelectRoom(invite, false); }
+                var name = needsName ? nickname.Text : Roster.Name;
+                if (target != null)
+                {
+                    await cloud.JoinAsync(name, input.Text, target.Id);
+                    SelectRoom(target.Id, false);
+                }
+                else
+                {
+                    var room = await cloud.CreateAsync(name, input.Text);
+                    invite = room.Id;
+                    SelectRoom(invite, false);
+                }
                 if (host.IsVisible) host.Close();
                 if (welcome != null) FinishWelcome(); else Publish();
             }
@@ -183,14 +386,17 @@ internal sealed partial class Desk
             finally { host.IsEnabled = true; }
             if (invite != null && !leaving) Invite(invite);
         }
-        Reset(); input.TextChanged += (_, _) => Reset();
-        host.ContentRendered += (_, _) => input.Focus();
-        return Col(Center(Box(Sym("\uE716", 24, Accent), Quiet, 16, 14)),
-            Place(Center(Txt(join ? "스터디방 참여" : "새 스터디방", 22, true)), 0, 14, 0, 6), Center(subtitle),
+        Stage(null);
+        input.TextChanged += (_, _) => { if (target == null) Validate(); else Stage(null); };
+        nickname.TextChanged += (_, _) => Validate();
+        if (!demo) host.ContentRendered += (_, _) => input.Focus();
+        var cancel = Cmd("취소", host.Close, false);
+        var actions = Row(cancel, Place(submit, 8));
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        return Col(Row(Place(Sym("\uE716", 20, Muted), 0, 0, 9),
+                Txt(join ? "초대 코드로 참여" : "스터디방 만들기", 20, true)),
             Place(Txt(join ? "초대 코드" : "방 이름", 13, true), 0, 20, 0, 7), input, Place(preview, 0, 10),
-            Place(Txt("내 닉네임", 13, true), 0, 8, 0, 7), nickname,
-            Place(HelpText("닉네임, 공부 상태, 오늘과 이번 주 공부 시간, 티어를 공유해요.\n앱과 사이트, 대화 제목은 공유하지 않아요."), 0, 12),
-            hint, Place(Center(Row(Cmd("취소", host.Close, false), Place(area, 8))), 0, 19));
+            nameEntry, notice, Place(hint, 0, 6), Place(actions, 0, 16));
     }
     void Manage(string id) => RoomActions(id, false);
     void Invite(string id) => RoomActions(id, true);
@@ -199,62 +405,148 @@ internal sealed partial class Desk
         if (!HasService()) return;
         var host = Dialog(invite ? "멤버 초대" : "스터디방 멤버", 408);
         var hint = Txt("", 13, false, WarningInk, true);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        TextBlock? countdown = null;
+        object? displayed = null;
+
         async Task Run(Func<Task> action)
         {
             if (!host.IsEnabled) return;
             host.IsEnabled = false;
-            try { await action(); hint.Text = ""; if (host.IsVisible) Refresh(); }
-            catch (Exception e) { if (host.IsVisible) Refresh(); hint.Text = ErrorText(e); }
-            finally { host.IsEnabled = true; }
+            try { await action(); hint.Text = ""; }
+            catch (Exception e) { hint.Text = ErrorText(e); }
+            finally
+            {
+                host.IsEnabled = true;
+                if (host.IsVisible) Refresh(true);
+            }
         }
-        void Refresh()
+
+        // Update only the clock each second. Rebuild controls on actual room
+        // changes, never on routine study time updates or while editing.
+        void Refresh(bool force = false)
         {
             var state = Roster;
-            if (state.Rooms.FirstOrDefault(r => r.Id == id) is not { } room) { if (host.IsVisible) host.Close(); return; }
+            if (state.Rooms.FirstOrDefault(r => r.Id == id) is not { } room)
+            {
+                if (host.IsVisible) host.Close();
+                return;
+            }
             bool owner = state.Me == room.Owner;
-            var content = Col(Txt(room.Name, 20, true), Rule(14));
+            bool full = room.Ids.Count >= 10;
+            var left = room.ExpiresAt is { } expiry ? expiry - DateTimeOffset.UtcNow : TimeSpan.Zero;
+            bool activeCode = room.Code is { Length: 8 } && left > TimeSpan.Zero;
+            var snapshot = (room.Name, room.Owner, room.AllowInvites, room.Code, room.ExpiresAt, activeCode,
+                state.Name, string.Join(',', room.Ids), string.Join('\n', state.InRoom(id).Select(p => p.Name)));
+            string remaining = TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling(left.TotalSeconds))).ToString(@"mm\:ss") + " 남음";
+            if (!force && snapshot.Equals(displayed))
+            {
+                if (countdown != null) countdown.Text = remaining;
+                return;
+            }
+            if (!force) hint.Text = "";
+            displayed = snapshot;
+            countdown = null;
+            var heading = Pair(Pair(Sym("\uE716", 19, Muted), Txt(room.Name, 19, true), 8, true),
+                Txt($"{room.Ids.Count} / 10명", 12.5, true, Muted));
+            var content = Col(heading);
+            var actions = Row(Cmd("닫기", host.Close, false));
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
             if (invite)
             {
-                if (!owner && !room.AllowInvites) content.Children.Add(HelpText("방장만 초대할 수 있어요."));
-                else if (room.Code is { Length: 8 } code && room.ExpiresAt is { } until && until > DateTimeOffset.UtcNow)
+                content.Children.Add(Rule(16));
+                if (!owner && !room.AllowInvites) content.Children.Add(HelpText("이 방에서는 방장만 초대할 수 있어요."));
+                else if (activeCode)
                 {
-                    var field = code.Insert(4, "-");
-                    content.Children.Add(Center(Txt(field, 30, true, Accent)));
-                    content.Children.Add(Place(Center(HelpText($"이 PC 시간으로 {until.ToLocalTime():M월 d일 HH:mm}까지 유효해요.")), 0, 8, 0, 18));
-                    content.Children.Add(Center(Cmd("코드 복사", () =>
+                    string field = room.Code!.Insert(4, "-");
+                    countdown = Txt(remaining, 12.5, true, Muted);
+                    content.Children.Add(Pair(Txt("초대 코드", 13, true), countdown));
+                    var copy = IconBtn("\uE8C8", "초대 코드 복사", () =>
                     {
-                        if (until <= DateTimeOffset.UtcNow) { Refresh(); return; }
-                        try { Clipboard.SetText(field); hint.Text = "클립보드에 복사했어요."; } catch (System.Runtime.InteropServices.ExternalException) { hint.Text = "복사할 수 없어요. 코드를 직접 입력해 주세요."; }
-                    }, true, "\uE8C8")));
-                    content.Children.Add(Center(Link("코드 만료시키기", () => _ = Run(() => cloud!.RevokeAsync(id)), Muted)));
+                        var current = Roster.Rooms.FirstOrDefault(r => r.Id == id);
+                        if (current?.Code != room.Code || current?.ExpiresAt is not { } until ||
+                            until <= DateTimeOffset.UtcNow || current.Ids.Count >= 10 ||
+                            (state.Me != current.Owner && !current.AllowInvites)) { Refresh(); return; }
+                        try { Clipboard.SetText(field); hint.Text = "클립보드에 복사했어요."; hint.Foreground = Grass; }
+                        catch (System.Runtime.InteropServices.ExternalException)
+                        {
+                            hint.Foreground = WarningInk;
+                            hint.Text = "복사할 수 없어요. 코드를 직접 입력해 주세요.";
+                        }
+                    });
+                    copy.IsEnabled = !full;
+                    var code = Txt(field, 21, true);
+                    code.FontFamily = new FontFamily("Consolas");
+                    content.Children.Add(Place(Box(Pair(code, copy), Quiet, 12, 12), 0, 8, 0, 6));
+                    content.Children.Add(Pair(HelpText(full ? "방 정원이 다 찼어요." : "30분간 여러 명이 참여해요."),
+                        Link("코드 만료시키기", () => _ = Run(() => cloud!.RevokeAsync(id)), Muted)));
                 }
-                else content.Children.Add(Center(Cmd("초대 코드 만들기", () => _ = Run(() => cloud!.InviteAsync(id)))));
+                else if (full) content.Children.Add(HelpText("방 정원이 다 찼어요."));
+                else
+                {
+                    content.Children.Add(HelpText("같은 코드로 30분 동안 여러 명이 참여할 수 있어요."));
+                    var issue = Cmd("초대 코드 만들기", () => _ = Run(() => cloud!.InviteAsync(id)));
+                    issue.IsDefault = true;
+                    actions.Children.Add(Place(issue, 8));
+                }
             }
             else
             {
-                content.Children.Add(Pair(Txt(state.Name + "  (나)", 14, true), HelpText(owner ? "방장" : "멤버")));
-                foreach (var p in state.InRoom(id))
+                if (owner)
                 {
-                    var peer = p;
-                    var right = owner ? Link("내보내기", () =>
-                    {
-                        if (MessageBox.Show(host, peer.Name + "님을 이 방에서 내보낼까요?", room.Name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                            _ = Run(() => cloud!.RemoveAsync(id, peer.Id));
-                    }, WarningInk) : (FrameworkElement)HelpText(p.Id == room.Owner ? "방장" : "멤버");
-                    content.Children.Add(Place(Pair(Txt(p.Name, 14, true), right), 0, 5));
+                    var policy = Check("멤버 초대 허용", room.AllowInvites, allow => _ = Run(() => cloud!.PolicyAsync(id, allow)));
+                    policy.ToolTip = "끄면 방장만 초대할 수 있고 다른 멤버가 만든 코드는 만료돼요.";
+                    content.Children.Add(Place(policy, 0, 14));
                 }
-                content.Children.Add(Rule());
-                if (owner) content.Children.Add(Check("멤버도 초대할 수 있어요", room.AllowInvites, allow => _ = Run(() => cloud!.PolicyAsync(id, allow))));
-                else content.Children.Add(Link("방 나가기", () =>
+                content.Children.Add(Rule(10));
+                var people = Col();
+                foreach (string member in room.Ids.OrderByDescending(k => k == room.Owner))
                 {
-                    if (MessageBox.Show(host, "이 방의 멤버와 공부 상태 공유를 중단할까요?", room.Name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                        _ = Run(() => cloud!.LeaveAsync(id));
-                }, WarningInk));
+                    bool isMe = member == state.Me;
+                    string name = isMe ? state.Name : state.Members.FirstOrDefault(p => p.Id == member)?.Name ?? "멤버";
+                    FrameworkElement right = HelpText(member == room.Owner ? "방장" : "");
+                    if (owner && !isMe)
+                    {
+                        right = Link("내보내기", () =>
+                        {
+                            if (MessageBox.Show(host, name + "님을 이 방에서 내보낼까요?\n이 방의 초대 코드가 모두 만료돼요. 다른 방과 개인 기록은 유지돼요.",
+                                room.Name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                                _ = Run(() => cloud!.RemoveAsync(id, member));
+                        }, Muted, 12.5);
+                        AutomationProperties.SetName(right, name + "님을 방에서 내보내기");
+                    }
+                    var person = Txt(name, 14);
+                    person.ToolTip = name;
+                    var line = Pair(isMe ? Pair(person, Txt("나", 12, true, Accent), 6) : person, right);
+                    line.Height = 39;
+                    people.Children.Add(line);
+                    people.Children.Add(Rule(0));
+                }
+                content.Children.Add(Scroll(people, 200));
+                if (owner || room.AllowInvites)
+                    actions.Children.Add(Place(Cmd("멤버 초대", () => { host.Close(); Invite(id); }), 8));
             }
-            var feedback = Txt(hint.Text, 13, false, WarningInk, true); hint = feedback;
-            host.Content = Scroll(Box(Col(content, Place(hint, 0, 8), Place(Center(Cmd("닫기", host.Close, false)), 0, 12)), Paper, 0, 22));
+            hint = Txt(hint.Text, 13, false, WarningInk, true);
+            AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
+            FrameworkElement footer = actions;
+            if (!invite && !owner)
+            {
+                var leave = Link("방 나가기", () =>
+                {
+                    if (MessageBox.Show(host, room.Name + "에서 나갈까요?\n다른 방과 개인 공부 기록은 그대로 남아요.",
+                        room.Name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                        _ = Run(() => cloud!.LeaveAsync(id));
+                }, Muted);
+                leave.HorizontalAlignment = HorizontalAlignment.Left;
+                footer = Pair(leave, actions);
+            }
+            host.Content = Scroll(Box(Col(content, Place(hint, 0, 8), Place(footer, 0, 12)), Paper, 0, 22));
         }
         Refresh();
-        if (host.Content != null) host.ShowDialog();
+        if (host.Content == null) return;
+        timer.Tick += (_, _) => { if (host.IsVisible && host.IsEnabled) Refresh(); };
+        timer.Start();
+        try { host.ShowDialog(); }
+        finally { timer.Stop(); }
     }
 }

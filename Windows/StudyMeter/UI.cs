@@ -22,23 +22,23 @@ internal static class UI
         brush.Freeze();
         return brush;
     }
-    public static Brush Paper => Paint(0xffffff, 0x1d1e22);
+    public static Brush Paper => Paint(0xffffff, 0x1c1d21);
     public static Brush Rail => Paint(0xf7f7f8, 0x161618);
-    public static Brush Quiet => Paint(0xf4f4f6, 0x27282c);
+    public static Brush Quiet => Paint(0xf2f2f3, 0x303136);
     public static Brush Pick => Paint(0xe8e8eb, 0x2c2c30);
-    public static Brush Ink => Paint(0x1c1c20, 0xf6f6f8);
-    public static Brush Muted => Paint(0x63646e, 0xb3b3bc);
-    public static Brush Stroke => Paint(0xdfdfe3, 0x3b3c40);
+    public static Brush Ink => Paint(0x1c1d21, 0xf5f6f8);
+    public static Brush Muted => Paint(0x63646c, 0xadaeb6);
+    public static Brush Stroke => Paint(0xe8e8eb, 0x36363c);
     public static Brush Accent => Paint(0x504ee3, 0xa2a4ff);
-    public static Brush Strong => Paint(0x504ee3, 0x5953de);
-    public static Brush Grass => Paint(0x087353, 0x63d5ae);
+    public static Brush Strong => Paint(0x504ee3, 0x5755d7);
+    public static Brush Grass => Paint(0x08734f, 0x68d9b0);
     public static Brush WarningInk => Paint(0xb83e34, 0xff9186);
     public static string Duration(int mins) => mins >= 60 ? $"{mins / 60}시간" + (mins % 60 == 0 ? "" : $" {mins % 60:00}분") : $"{Math.Max(0, mins)}분";
     public static string Brief(long ms) => ms > 0 && ms < 60_000 ? "1분 미만" : Duration((int)(ms / 60_000));
     public static string KindLabel(StudyKind k) => k switch { StudyKind.Study => "공부", StudyKind.Distract => "제외", StudyKind.Unclear => "미분류", _ => "자리 비움" };
     public static readonly System.Globalization.CultureInfo Korean = System.Globalization.CultureInfo.GetCultureInfo("ko-KR");
     public static string FullDate(DateOnly d) => d.ToString("M월 d일 dddd", Korean);
-    public static string SpanText(DateOnly a, DateOnly b) => $"{a:M월 d일} – " + b.ToString(a.Month == b.Month ? "d일" : "M월 d일", Korean);
+    public static string SpanText(DateOnly a, DateOnly b) => a.Year != b.Year ? $"{a:yyyy년 M월 d일} – {b:yyyy년 M월 d일}" : $"{a:M월 d일} – " + b.ToString(a.Month == b.Month ? "d일" : "M월 d일", Korean);
     public static int HourIndex => (DateTimeOffset.UtcNow.Hour + 4) % 24;
     public static bool Motion => SystemParameters.ClientAreaAnimation;
     public static void Fade(UIElement e, double seconds = .18)
@@ -192,17 +192,61 @@ internal static class UI
             """);
         return t;
     }
+    // BitmapImage defaults to the first ICO entry (16px). Keep a full-resolution
+    // frame for WPF scaling, and the original multiresolution icon for Explorer.
+    static readonly Lazy<BitmapFrame> IconFrame = new(() =>
+    {
+        var frames = new IconBitmapDecoder(new Uri("pack://application:,,,/Assets/StudyMeter.ico"),
+            BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames;
+        var frame = frames.MaxBy(f => f.PixelWidth)!;
+        if (frame.CanFreeze) frame.Freeze();
+        return frame;
+    });
+    public static BitmapFrame ApplicationIcon => IconFrame.Value;
+    public static Image AppMark(double size)
+    {
+        var image = new Image { Source = ApplicationIcon, Width = size, Height = size, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        return image;
+    }
+
+    static readonly ControlTemplate SwitchSkin = (ControlTemplate)XamlReader.Parse("""
+        <ControlTemplate TargetType="CheckBox" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <Border Name="focus" CornerRadius="7" Padding="1" BorderBrush="Transparent" BorderThickness="1" Background="Transparent">
+            <DockPanel LastChildFill="True">
+              <Border Name="track" DockPanel.Dock="Right" Background="{TemplateBinding Background}" Width="33" Height="20" CornerRadius="10">
+                <Ellipse Name="knob" Fill="White" Width="16" Height="16" HorizontalAlignment="Left" Margin="2,0"/>
+              </Border>
+              <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="track" Property="Background" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+              <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="BorderBrush" Value="#8385F0"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="track" Property="Opacity" Value=".75"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+        """);
     public static CheckBox Check(string label, bool value, Action<bool> changed)
     {
         var c = new CheckBox
         {
-            Content = Txt(label, 14, true),
+            Content = label == "" ? null : Txt(label, 13.5, true, Ink, true),
+            Template = SwitchSkin,
+            Background = Paint(0xcacbd1, 0x585960),
+            Foreground = Strong,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             IsChecked = value,
             VerticalContentAlignment = VerticalAlignment.Center,
             MinHeight = 32,
-            Padding = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(0, 0, label == "" ? 0 : 12, 0),
             Cursor = Cursors.Hand
         };
+        if (label.Length > 0) AutomationProperties.SetName(c, label);
         c.Click += (_, _) => changed(c.IsChecked == true); return c;
     }
     public static FrameworkElement Crest(StudyTier tier, double w)

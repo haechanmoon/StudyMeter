@@ -40,6 +40,13 @@ public sealed record RoomState(string Name, string Me, IReadOnlyList<StudyRoom> 
     public static readonly RoomState Empty = new("", "", [], []);
     public int Count => Members.Count(p => p.Studying);
 
+    // Called on the UI thread after a queued transition. A member can leave
+    // or stop studying before the tray has a chance to request a banner.
+    public bool CanNotify(string id, bool enabled, bool studying, DateTimeOffset? lastSent, DateTimeOffset now)
+        => enabled && !studying && id != Me &&
+           (lastSent == null || now - lastSent.Value >= TimeSpan.FromHours(1)) &&
+           Members.Any(p => p.Id == id && p.Studying);
+
     public IReadOnlyList<RoomPeer> InRoom(string? roomId)
     {
         if (roomId == null) return Members;

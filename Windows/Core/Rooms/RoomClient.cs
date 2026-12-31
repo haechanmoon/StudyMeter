@@ -14,7 +14,6 @@ public sealed class RoomClient : IAsyncDisposable
     private readonly SemaphoreSlim signal = new(0, 1);
     private readonly object pending = new();
     private readonly HashSet<string> pendingPeers = [];
-    private readonly Dictionary<string, DateTimeOffset> startSent = [];
     private Task? worker;
     private Task? listener;
     private CancellationTokenSource? listening;
@@ -307,10 +306,9 @@ public sealed class RoomClient : IAsyncDisposable
         foreach (var peer in peers)
         {
             var old = previous.Members.FirstOrDefault(p => p.Id == peer.Id);
-            if (old == null || !peer.StartedAfter(old, now) ||
-                startSent.TryGetValue(peer.Id, out var prior) && now - prior < TimeSpan.FromHours(1)) continue;
-            startSent[peer.Id] = now;
-            StudyStarted?.Invoke(peer);
+            // Emit transitions, including while muted. Only the notification
+            // recipient knows if an alert was enabled and actually requested.
+            if (old != null && peer.StartedAfter(old, now)) StudyStarted?.Invoke(peer);
         }
     }
 
