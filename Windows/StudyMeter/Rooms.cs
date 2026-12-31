@@ -27,7 +27,7 @@ internal sealed partial class Desk
         foreach (var room in r.Rooms)
         {
             var count = popup ? r.InRoom(room.Id).Count(p => p.Studying) : room.Ids.Count;
-            options.Add(((selected == room ? "✓  " : "") + room.Name + "    " + count + (popup ? "명 공부 중" : "명"), () => SelectRoom(room.Id, popup)));
+            options.Add(((selected?.Id == room.Id ? "✓  " : "") + room.Name + "    " + count + (popup ? "명 공부 중" : "명"), () => SelectRoom(room.Id, popup)));
         }
         if (!popup)
         {
@@ -75,10 +75,44 @@ internal sealed partial class Desk
         return Box(options, Paint(0xe9e9ed, 0x28282e), 8, 2);
     }
 
-    FrameworkElement RoomBoard(bool popup)
+    sealed record RoomTable(object Header, IReadOnlyList<RoomRank> Rows, StackPanel List);
+
+    void RefreshRows(Border host, bool popup)
+    {
+        var board = RoomBoard(popup, host.Child as FrameworkElement);
+        if (board != host.Child) host.Child = board;
+    }
+
+    FrameworkElement RoomBoard(bool popup, FrameworkElement? previous = null)
     {
         var r = Roster;
         var active = r.Rooms.FirstOrDefault(item => item.Id == (popup ? menuRoom : prefs.Room)) ?? (popup ? null : r.Rooms.FirstOrDefault());
+        bool canInvite = active != null && (active.AllowInvites || active.Owner == r.Me);
+        var header = (active?.Id, active?.Name, active?.Owner, canInvite, r.Me, r.Error, weekRanks, compact, Dark, Motion);
+        IReadOnlyList<RoomRank> rows = !popup && active == null ? [] :
+            r.Ranks(active?.Id, weekRanks, store.Day(today).Minutes, store.WeekMinutes(today),
+                store.Complete ? store.Tier.Units : null, currentStudy, store.RunMinutes);
+        // Preserve the hover timer, open popup and keyboard focus for unchanged
+        // rows. A new checkpoint alone does not change a member's visible data.
+        if (previous?.Tag is RoomTable table && header.Equals(table.Header)
+            && rows.Select(x => x.Person.Id).SequenceEqual(table.Rows.Select(x => x.Person.Id)))
+        {
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var old = table.Rows[i];
+                var peer = rows[i].Person;
+                var normalized = peer with { UpdatedAt = old.Person.UpdatedAt, Sparse = old.Person.Sparse };
+                if (old == (rows[i] with { Person = normalized })) continue;
+                // A minute ticking over may change the visible text without
+                // changing membership, row order or the member's study state.
+                var button = (Button)table.List.Children[i];
+                if (old.Person.State == peer.State && old.Person.TierUnits.HasValue == peer.TierUnits.HasValue)
+                    Member(rows[i], popup, button);
+                else table.List.Children[i] = Member(rows[i], popup);
+            }
+            previous.Tag = table with { Rows = rows };
+            return previous;
+        }
         var layout = new DockPanel();
         var top = Col();
         if (r.Error != null) top.Children.Add(Link("다시 연결", async () =>
@@ -96,10 +130,7 @@ internal sealed partial class Desk
             return top;
         }
 
-        var rows = r.Ranks(active?.Id, weekRanks, store.Day(today).Minutes, store.WeekMinutes(today),
-            store.Complete ? store.Tier.Units : null, currentStudy, store.RunMinutes);
         var name = active?.Name ?? "전체 멤버";
-        bool canInvite = active != null && (active.AllowInvites || active.Owner == r.Me);
         var selector = Btn(Pair(Txt(name, compact || popup ? 12.5 : 13, true, Muted), Sym("\uE70D", 10, Muted), 4),
             () => { }, "스터디방 전환, " + name, null, 30, 5, true);
         selector.HorizontalAlignment = HorizontalAlignment.Left;
@@ -128,6 +159,7 @@ internal sealed partial class Desk
                 ? Center(Link("초대 코드 보기", () => Invite(active!.Id)))
                 : Center(Place(Txt("아직 다른 멤버가 없어요.", 12, false, Muted), 0, 8)));
         }
+        layout.Tag = new RoomTable(header, rows, list);
         layout.Children.Add(Scroll(list, popup ? 230 : double.PositiveInfinity));
         return layout;
     }
@@ -202,7 +234,9 @@ internal sealed partial class Desk
             Col(Txt(p.Name, 14, true), Txt(tier.Name, 11.75, true, Muted), Place(Meter(tier.Progress, null, 2), 0, 3)), 9, true);
         var totals = Col(Txt(duration, 13, true), Txt(p.StatusText, 11.5, true, p.Studying ? Grass : Muted));
         foreach (TextBlock child in totals.Children) child.TextAlignment = TextAlignment.Right;
-        var card = Box(Pair(detail, totals, 9), Paper, 12, 10, Stroke);
+        var body = Pair(detail, totals, 9);
+        if (button.Tag is MemberPeek { Child: Border live }) { live.Child = body; return; }
+        var card = Box(body, Paper, 12, 10, Stroke);
         card.Width = p.Studying ? 280 : 250;
         _ = new MemberPeek(button, card);
     }
@@ -231,7 +265,7 @@ internal sealed partial class Desk
         return number;
     }
 
-    FrameworkElement Member(RoomRank item, bool popup)
+    FrameworkElement Member(RoomRank item, bool popup, Button? previous = null)
     {
         var p = item.Person;
         bool small = popup || compact;
@@ -261,10 +295,11 @@ internal sealed partial class Desk
         string spoken = (item.IsMe ? "내 순위, " : "") + p.Name + ", " + rankLabel + ", " +
             (weekRanks ? "이번 주 " : "오늘 ") + (item.Minutes.HasValue ? duration : "시간 미공유") + ", " + p.StatusText;
         if (tierLabel != null) spoken += $", {tierLabel.Name}, 진행률 {tierLabel.Progress:P0}";
-        var b = Btn(outer, () =>
+        var b = previous ?? Btn(outer, () =>
         {
             if (popup) { HideTray(); OpenDesk(); }
             if (item.IsMe) { RoomPreferences(); return; }
+            if (Roster.Members.FirstOrDefault(x => x.Id == item.Person.Id) is not { } p) return;
             var label = prefs.Alerts.Contains(p.Id) ? "공부 시작 알림 끄기" : "공부 시작 알림 켜기";
             var h = Dialog(p.Name, 336);
             h.Content = Box(Col(Txt(p.Name, 18, true), Place(Txt(p.StatusText, 13, true, p.Studying ? Grass : Muted), 0, 5),
@@ -274,6 +309,7 @@ internal sealed partial class Desk
                 Center(Cmd(label, () => { if (!prefs.Alerts.Add(p.Id)) prefs.Alerts.Remove(p.Id); Save(); h.Close(); }, false))), Paper, 0, 20);
             h.ShowDialog();
         }, spoken, null, small ? 46 : 52, 6, true);
+        if (previous != null) { b.Content = outer; AutomationProperties.SetName(b, spoken); }
         AutomationProperties.SetHelpText(b, item.IsMe ? "닉네임과 공부 시작 알림" : "멤버 상세와 공부 시작 알림");
         ShowMemberDetails(b, p, duration);
         if (!popup && item.Rank is int now)

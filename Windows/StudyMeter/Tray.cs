@@ -22,6 +22,7 @@ internal sealed partial class Desk
     int trayMembers = -1, trayFrame;
     bool trayRunning;
     object? traySnapshot;
+    Border? trayRoomHost, trayHeading;
 
     void SetupTray()
     {
@@ -149,11 +150,17 @@ internal sealed partial class Desk
         if (trayPanel == null) return;
         // Don't steal hover, focus or scroll position on unchanged sensor ticks.
         var todayKey = StudyStore.Today;
-        var snapshot = (Roster, menuRoom, prefs.Room, weekRanks, Dark, CurrentStatus, prefs.Running,
-            todayKey, store.Day(todayKey).Minutes, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60);
-        if (snapshot.Equals(traySnapshot)) return;
+        var snapshot = (CurrentStatus, prefs.Running, todayKey, store.Day(todayKey).Minutes,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60);
+        if (traySnapshot == null || trayHeading == null || trayHeading.Tag is not bool dark || dark != Dark
+            || (Roster.Rooms.Count > 0) != (trayRoomHost != null))
+            trayPanel.Content = Scroll(TrayPanel(live: true));
+        else
+        {
+            if (!snapshot.Equals(traySnapshot)) trayHeading.Child = TraySummary();
+            if (trayRoomHost != null) RefreshRows(trayRoomHost, true);
+        }
         traySnapshot = snapshot;
-        trayPanel.Content = Scroll(TrayPanel());
     }
 
     void TrayTick(object? _, EventArgs e)
@@ -262,6 +269,7 @@ internal sealed partial class Desk
         trayMotion.Tick -= TrayTick;
         trayPanel?.Close();
         trayPanel = null;
+        trayRoomHost = trayHeading = null;
         if (tray != null)
         {
             tray.Visible = false;
@@ -273,7 +281,7 @@ internal sealed partial class Desk
         trayImages.Clear();
     }
 
-    FrameworkElement TrayPanel()
+    FrameworkElement TraySummary()
     {
         int minutes = store.Day(StudyStore.Today).Minutes;
         int remaining = Math.Max(0, 480 - minutes);
@@ -304,13 +312,20 @@ internal sealed partial class Desk
         bool nextDay = end.AddHours(-5).Date != now.AddHours(-5).Date;
         string forecast = sunday || remaining == 0 ? "" : nextDay ? "새벽 5시 초기화" :
             (end.Date == now.Date ? "" : "내일 ") + end.ToString("HH:mm", Korean) + " 예상";
+        return Col(heading, Place(Pair(time, control), 0, 10, 0, 10),
+            sunday ? null : Place(Meter(minutes / 480d, h: 5), 0, 0, 0, 10),
+            Pair(Txt(target, 12.5, false, Muted), Txt(forecast, 12.5, false, nextDay ? Muted : Accent)));
+    }
+    FrameworkElement TrayPanel(bool live = false)
+    {
+        var heading = new Border { Child = TraySummary(), Tag = Dark };
+        var rooms = Roster.Rooms.Count > 0 ? new Border { Child = RoomBoard(true) } : null;
+        if (live) { trayRoomHost = rooms; trayHeading = heading; }
         var open = Btn(Row(Place(Sym("\uE8A7", 14, Muted), 0, 0, 7), Txt("전체 기록", 13, true, Muted)),
             ShowFromTray, "전체 기록", null, 30, 2);
         open.HorizontalAlignment = HorizontalAlignment.Left;
-        var root = Col(heading, Place(Pair(time, control), 0, 10, 0, 10),
-            sunday ? null : Place(Meter(minutes / 480d, h: 5), 0, 0, 0, 10),
-            Pair(Txt(target, 12.5, false, Muted), Txt(forecast, 12.5, false, nextDay ? Muted : Accent)),
-            Roster.Rooms.Count > 0 ? Col(Rule(10), RoomBoard(true)) : null,
+        var root = Col(heading,
+            rooms != null ? Col(Rule(10), rooms) : null,
             Rule(10), Pair(open, IconBtn("\uE7E8", "StudyMeter 종료", () => _ = Quit(), 16)));
         var card = Card(root, 19);
         card.Width = 320;

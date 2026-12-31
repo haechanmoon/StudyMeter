@@ -74,19 +74,27 @@ internal sealed partial class Desk
             provider.Invoke(); Drain();
             actions++;
         }
-        void DoubleClickTitle()
+        void Press(UIElement target, RoutedEvent action, int clicks)
+        {
+            var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = action };
+            typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(e, clicks);
+            target.RaiseEvent(e); Drain();
+        }
+        void DoubleClickTitle(int x)
         {
             UpdateLayout();
             var header = (FrameworkElement)((DockPanel)mainSlot.Child).Children[0];
-            var p = header.TranslatePoint(new Point(142, 24), this);
+            var p = header.TranslatePoint(new Point(x, 24), this);
             var hit = InputHitTest(p) as UIElement;
             Expect(hit == header || (hit != null && header.IsAncestorOf(hit)), "no caption target");
-            // Simulate just WPF's second click. This checks routing and Zoom,
-            // not OS input dispatch, time between clicks or physical dragging.
-            var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
-                { RoutedEvent = Mouse.MouseDownEvent };
-            typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(e, 2);
-            hit!.RaiseEvent(e); Drain();
+            // WPF routing only. No OS pointer injection or native drag loop.
+            var before = WindowState;
+            Press(hit!, Mouse.MouseDownEvent, 1);
+            Press(hit!, Mouse.MouseUpEvent, 1);
+            Expect(WindowState == before, "single click must not zoom");
+            Press(hit!, Mouse.MouseDownEvent, 2);
+            Press(hit!, Mouse.MouseUpEvent, 2);
         }
         foreach (var mode in new[] { false, true })
         {
@@ -109,8 +117,24 @@ internal sealed partial class Desk
                 Console.WriteLine($"PASS {ActualWidth}x{ActualHeight} dark={mode} button hit targets, pages, sidebar and tier");
             }
         }
-        DoubleClickTitle(); Expect(WindowState == WindowState.Maximized, "double-click zoom");
-        DoubleClickTitle(); Expect(WindowState == WindowState.Normal, "double-click restore");
+        foreach (bool folded in new[] { false, true })
+        {
+            railHidden = folded; Draw(); Drain();
+            foreach (int x in new[] { 142, 180, 218 })
+            {
+                DoubleClickTitle(x); Expect(WindowState == WindowState.Maximized, "double-click zoom");
+                DoubleClickTitle(x); Expect(WindowState == WindowState.Normal, "double-click restore");
+            }
+            var date = Target("날짜 찾기");
+            Press(date, Mouse.PreviewMouseDownEvent, 1);
+            Expect(WindowState == WindowState.Normal, "first date click");
+            RefreshMeasurements(); Drain();
+            Expect(date.IsLoaded, "date target after redraw");
+            Press(date, Mouse.PreviewMouseDownEvent, 2);
+            Expect(WindowState == WindowState.Maximized, "date double-click zoom");
+            DoubleClickTitle(182); Expect(WindowState == WindowState.Normal, "caption restore");
+        }
+        railHidden = false; Draw(); Drain();
         Invoke("창 크기"); Expect(WindowState == WindowState.Maximized, "zoom");
         Invoke("창 크기"); Expect(WindowState == WindowState.Normal, "restore");
         Invoke("트레이로 닫기"); Expect(!IsVisible, "hide");
@@ -120,6 +144,6 @@ internal sealed partial class Desk
         Invoke("측정 정지", trayPanel); Expect(!prefs.Running, "stop");
         Invoke("전체 기록", trayPanel);
         Expect(IsVisible && trayPanel?.IsVisible == false && !prefs.Running, "restore main from tray");
-        Console.WriteLine($"PASS {hits} center hit tests, {actions} automation invocations, caption routed double-click, tray start/stop and restore");
+        Console.WriteLine($"PASS {hits} center hit tests, {actions} automation invocations, 6 caption and 2 date routed zoom/restore cycles, tray start/stop and restore");
     }
 }

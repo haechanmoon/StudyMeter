@@ -71,6 +71,7 @@ internal sealed partial class Desk
         }
 
         var before = (prefs.Room, menuRoom, weekRanks);
+        var initial = fixture;
         var first = fixture.Rooms.First();
         var peer = fixture.InRoom(first.Id).First(p => p.Studying && p.TierUnits.HasValue);
         try
@@ -96,6 +97,16 @@ internal sealed partial class Desk
             Check(!peek.IsOpen && peek.Entrance == null, "no late popup when crossing rows");
             Hover(member, true);
             Check(!peek.IsOpen, "delayed hover");
+            for (int cycle = 1; cycle <= 3; cycle++)
+            {
+                fixture = initial with
+                {
+                    Rooms = initial.Rooms.Select(r => r with { Ids = r.Ids.ToArray() }).ToArray(),
+                    Members = initial.Members.Select(p => p with { UpdatedAt = p.UpdatedAt?.AddSeconds(cycle) }).ToArray()
+                };
+                RefreshBoard();
+            }
+            Check(ReferenceEquals(member, Find(sideSlot, peer.Name + ",")), "pending hover kept across checkpoints");
             Pump(320);
             Check(peek.IsOpen && peek.Child is Border { ActualWidth: > 150 }, "visible member details");
             Check(All<TextBlock>(peek.Child).Any(t => t.Text == peer.StatusText), "study run in popup");
@@ -107,8 +118,47 @@ internal sealed partial class Desk
             var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
             png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(surfaceBitmap));
             using (var file = File.Create(Path.Combine(motionFolder,"member.png"))) png.Save(file);
+            var entrance = peek.Entrance;
+            for (int i = 0; i < 10; i++) RefreshBoard();
+            Pump(55);
+            Check(peek.IsOpen && ReferenceEquals(entrance, peek.Entrance), "open popup never replays on same state");
+            var other = initial.Members.First(p => !p.Studying);
+            fixture = initial with { Members = initial.Members.Select(p => p == other ? p with { State = "study" } : p).ToArray() };
+            RefreshBoard();
+            Pump(50);
+            Check(peek.IsOpen && ReferenceEquals(member, Find(sideSlot, peer.Name + ",")), "other member update keeps popup");
+            Check(AutomationProperties.GetName(Find(sideSlot, other.Name + ",")).Contains("공부 중"), "new status visible");
+            var advanced = peer with { Minutes = peer.Minutes + 1, RunMinutes = peer.RunMinutes + 1 };
+            fixture = initial with { Members = initial.Members.Select(p => p == peer ? advanced : p).ToArray() };
+            RefreshBoard();
+            Pump(55);
+            Check(peek.IsOpen && All<TextBlock>(peek.Child).Any(t => t.Text == advanced.StatusText)
+                && AutomationProperties.GetName(member).Contains(Duration(advanced.Minutes!.Value)), "update elapsed without dismissal");
             Hover(member, false);
             Check(!peek.IsOpen && peek.Entrance == null, "hover exit");
+            Hover(member, true);
+            Pump(280);
+            Check(peek.IsOpen, "reopened member");
+            fixture = initial with { Members = initial.Members.Select(p => p == peer ? p with { State = "rest", RunMinutes = null } : p).ToArray() };
+            RefreshBoard();
+            Pump(55);
+            Check(!peek.IsOpen && AutomationProperties.GetName(Find(sideSlot, peer.Name + ",")).Contains("쉬는 중"), "stale status removed");
+            fixture = initial with { Rooms = initial.Rooms.Select(r => r.Id == first.Id
+                ? r with { Ids = r.Ids.Where(id => id != peer.Id).ToArray() } : r).ToArray() };
+            RefreshBoard();
+            sideSlot.UpdateLayout();
+            Check(!All<Button>(sideSlot).Any(b => AutomationProperties.GetName(b).StartsWith(peer.Name + ",")), "peer left current room");
+            fixture = initial;
+            RefreshBoard();
+            Find(sideSlot, peer.Name + ",");
+            SelectRoom(initial.Rooms.Last().Id, false);
+            sideSlot.UpdateLayout();
+            Check(!All<Button>(sideSlot).Any(b => AutomationProperties.GetName(b).StartsWith(peer.Name + ",")), "room switch removes old peer");
+            fixture = initial with { Rooms = [], Members = [] };
+            RefreshBoard();
+            Find(sideSlot, "스터디방 만들기");
+            Check(!All<Button>(sideSlot).Any(b => b.Tag is MemberPeek), "leaving last room removes members");
+            SelectRoom(first.Id, false);
             var surface = new Border();
             Check(MemberPeek.Reveal(surface, false) == null && !surface.HasAnimatedProperties, "reduced motion");
             CheckFade(surface, MemberPeek.Reveal(surface, true)!);
@@ -119,6 +169,7 @@ internal sealed partial class Desk
             Check(PromotionArt(promotion, false).Opacity == 1, "promotion reduced motion");
             Pump(780);
             Check(Math.Abs(((ScaleTransform)award.RenderTransform).ScaleX - 1) < .001, "promotion at rest");
+            fixture = initial;
             lastRank[peer.Id] = 99;
             RefreshBoard();
             var movedRow = Find(sideSlot, peer.Name + ",");
@@ -128,6 +179,15 @@ internal sealed partial class Desk
             OpenTray();
             var panel = trayPanel ?? throw new InvalidOperationException("Missing tray popup");
             Check(panel.IsVisible && tray == null, "isolated tray opens");
+            var trayMember = Find(panel, peer.Name + ",");
+            Hover(trayMember, true);
+            Pump(280);
+            fixture = initial with { Members = initial.Members.ToArray() };
+            UpdateTray();
+            Pump(55);
+            Check(ReferenceEquals(trayMember, Find(panel, peer.Name + ",")) && trayMember.Tag is MemberPeek { IsOpen: true },
+                "tray hover retained across checkpoints");
+            Hover(trayMember, false);
             Click(Find(panel, "이번 주 공부 순위"));
             Check(weekRanks && AutomationProperties.GetName(Find(panel, peer.Name + ",")).Contains(Duration(peer.WeekMinutes!.Value)),
                 "weekly ranking in tray");
@@ -153,6 +213,7 @@ internal sealed partial class Desk
         }
         finally
         {
+            fixture = initial;
             CloseTray();
             (prefs.Room, menuRoom, weekRanks) = before;
             lastRank.Clear();

@@ -4,9 +4,9 @@
    <Nullable>enable</Nullable>
    <ImplicitUsings>enable</ImplicitUsings>
    <Deterministic>true</Deterministic>
-   <Version>2.2.0-beta.2</Version>
-   <AssemblyVersion>2.2.0.2</AssemblyVersion>
-   <FileVersion>2.2.0.2</FileVersion>
+   <Version>2.2.0-beta.3</Version>
+   <AssemblyVersion>2.2.0.3</AssemblyVersion>
+   <FileVersion>2.2.0.3</FileVersion>
    <Authors>StudyMeter</Authors>
    <Product>StudyMeter</Product>
    <LangVersion>14.0</LangVersion>

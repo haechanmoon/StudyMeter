@@ -132,6 +132,39 @@ internal sealed partial class Desk
                 shell.Children.Remove(anchor);
             }
         }
+        // Use the real collapsed and expanded controls, not the disposable
+        // animation probes. No network, sensor, tray or history writes.
+        bool previousRailHidden = railHidden;
+        try
+        {
+            foreach (bool collapsed in new[] { true, false })
+            {
+                railHidden = collapsed;
+                Draw(); UpdateLayout();
+                if (profileHost?.Child is not Button anchor || anchor.Tag is not System.Windows.Controls.Primitives.Popup popup)
+                    throw new InvalidOperationException("Missing profile anchor");
+                WaitFor(() => anchor.IsLoaded, "profile loaded");
+                Hover(anchor, true);
+                WaitFor(() => popup.IsOpen, "visible profile opens on hover");
+                var card = popup.Child;
+                RefreshMeasurements(); UpdateLayout();
+                Wait(60);
+                Verify(ReferenceEquals(popup.Child, card) && popup.IsOpen, "hover retained through redraw");
+                anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Hover(anchor, false);
+                Verify(popup.IsOpen && card != null, "profile opens");
+                for (int n = 0; n < 3; n++)
+                {
+                    RefreshMeasurements(); UpdateLayout();
+                    Wait(40);
+                    Verify(anchor.IsLoaded && ReferenceEquals(profileHost?.Child, anchor)
+                        && popup.IsOpen && ReferenceEquals(card, popup.Child), "profile retained through sample redraw");
+                }
+                anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Verify(!popup.IsOpen, "profile dismisses after redraw");
+            }
+        }
+        finally { railHidden = previousRailHidden; Draw(); UpdateLayout(); }
         Console.WriteLine("PASS WPF tier profile hover, enter/exit animation, reversal, pin and reduced motion");
     }
 }

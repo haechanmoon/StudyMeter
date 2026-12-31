@@ -127,8 +127,13 @@ internal sealed partial class Desk : Window
         if (previousFrame != stamp)
         {
             previousFrame = stamp;
-            if (IsVisible && welcome == null) { RefreshBoard(); DrawMain(); }
+            if (IsVisible && welcome == null) RefreshMeasurements();
         }
+    }
+    void RefreshMeasurements()
+    {
+        RefreshBoard();
+        DrawMain(keepHeader: true);
     }
     void Publish()
     {
@@ -195,15 +200,26 @@ internal sealed partial class Desk : Window
         if (side) { DrawSide(); shell.Children.Add(sideSlot); }
         DrawMain(); Grid.SetColumn(mainSlot, 1); shell.Children.Add(mainSlot);
     }
-    void DrawMain()
+    void DrawMain(bool keepHeader = false)
     {
         if (welcome is int step)
         {
             mainSlot.Child = Welcome(step);
             return;
         }
-        var grid = new DockPanel();
-        var head = TitleBar(); DockPanel.SetDock(head, Dock.Top); grid.Children.Add(head);
+        // When collapsed the profile popup belongs to the header. Replacing
+        // that header on a sensor tick also unloads the popup anchor.
+        DockPanel grid;
+        if (keepHeader && mainSlot.Child is DockPanel current && current.Children.Count > 0)
+        {
+            grid = current;
+            grid.Children.RemoveRange(1, grid.Children.Count - 1);
+        }
+        else
+        {
+            grid = new DockPanel();
+            var head = TitleBar(); DockPanel.SetDock(head, Dock.Top); grid.Children.Add(head);
+        }
         if ((uiWarning ?? store.Error ?? sensors?.Warning ?? Roster.Error) is string warning)
         {
             var note = Pair(Txt(warning, 12, false, Muted, true), Link("설정", Settings), 6);
@@ -211,7 +227,7 @@ internal sealed partial class Desk : Window
         }
         var content = page == 0 ? TodayPage() : page == 1 ? History() : Weekly();
         grid.Children.Add(Place(content, compact ? 26 : 34, 0, compact ? 26 : 34, compact ? 18 : 30));
-        mainSlot.Child = grid;
+        if (mainSlot.Child != grid) mainSlot.Child = grid;
     }
     // Room sync should never unload the active profile button. Doing that
     // closes its popup even when the user explicitly pinned it.
@@ -220,14 +236,19 @@ internal sealed partial class Desk : Window
     (string, long, bool) ProfileKey() => (ProfileName, store.Tier.Units, store.Complete);
     void RefreshBoard()
     {
-        if (welcome != null || leaving || railHidden || roomHost == null || profileHost == null) return;
+        if (welcome != null || leaving || profileHost == null) return;
         var next = ProfileKey();
-        if (next != profileKey && profileHost.Child is Button b && b.Tag is Popup { IsOpen: false } && !b.IsMouseOver)
+        if (next != profileKey && profileHost.Child is Button b && b.Tag is Popup { IsOpen: false } && !b.IsMouseOver && !b.IsKeyboardFocusWithin)
         {
             profileKey = next;
             profileHost.Child = Profile();
         }
-        roomHost.Child = RoomBoard(false);
+        if (!railHidden && roomHost != null) RefreshRows(roomHost, false);
+    }
+    Border ProfileArea()
+    {
+        profileKey = ProfileKey();
+        return profileHost = new Border { Child = Profile() };
     }
     void DrawSide()
     {
@@ -245,9 +266,7 @@ internal sealed partial class Desk : Window
                 page == i ? Pick : null, compact ? 34 : 38, 8, true), 0, 0, 0, 3));
         }
         DockPanel.SetDock(menu, Dock.Top); rail.Children.Add(menu);
-        profileKey = ProfileKey();
-        profileHost = new Border { Child = Profile() };
-        var bottom = Col(Rule(7), Pair(profileHost, IconBtn("\uE713", "설정", Settings, 16), 4));
+        var bottom = Col(Rule(7), Pair(ProfileArea(), IconBtn("\uE713", "설정", Settings, 16), 4));
         DockPanel.SetDock(bottom, Dock.Bottom); rail.Children.Add(bottom);
         roomHost = new Border { Child = RoomBoard(false) };
         rail.Children.Add(Place(roomHost, 3, compact ? 9 : 15, 3));
@@ -289,13 +308,14 @@ internal sealed partial class Desk : Window
         bool current = page == 2 ? week >= StudyStore.Monday(StudyStore.Today) : day >= StudyStore.Today;
         var next = IconBtn("\uE76C", "다음", () => MoveDate(1), 12); next.IsEnabled = !current;
         var date = Btn(Txt(text, 14, true), PickDate, "날짜 찾기");
-        var dbl = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        dbl.Tick += (_, _) => { dbl.Stop(); PickDate(); };
+        var dbl = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Forms.SystemInformation.DoubleClickTime) };
+        date.Unloaded += (_, _) => dbl.Stop();
+        dbl.Tick += (_, _) => { dbl.Stop(); if (date.IsVisible && IsActive) PickDate(); };
         date.PreviewMouseLeftButtonDown += (_, e) => { e.Handled = true; if (e.ClickCount >= 2) { dbl.Stop(); Zoom(); } else dbl.Start(); };
         var picker = Btn(Row(Sym("\uE787", 13, Muted), Place(Txt("날짜 찾기", 13, true, Muted), 6)), PickDate, "날짜 찾기");
         UIElement controls = page == 1 ? picker : Row(!current ? Link(page == 2 ? "이번 주" : "오늘", () => MoveDate(0)) : null, IconBtn("\uE76B", "이전", () => MoveDate(-1), 12), date, next);
         var right = Row(controls,
-            railHidden ? Profile() : null, railHidden ? IconBtn("\uE713", "설정", Settings) : null, Place(WindowButtons(), 14));
+            railHidden ? ProfileArea() : null, railHidden ? IconBtn("\uE713", "설정", Settings) : null, Place(WindowButtons(), 14));
         var bar = Box(Place(Pair(title, right), compact ? 26 : 34, 0, 10)); bar.Height = compact ? 54 : 64; DragSurface(bar); return bar;
     }
     void PickDate()
