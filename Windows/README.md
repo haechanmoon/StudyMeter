@@ -4,11 +4,17 @@
 
 ## 처음 사용하기
 
-1. [윈도우 테스트 버전](https://github.com/haechanmoon/StudyMeter/releases/tag/win-v2.2.0-beta.1)에서 일반 Intel·AMD PC는 **x64**, Snapdragon 등 Windows on Arm PC는 **arm64**를 받으세요. 빌드 대상은 Windows 10 2004 이상이며 새로 설치할 때는 지원 중인 Windows 11을 권장합니다.
+1. [윈도우 테스트 버전](https://github.com/haechanmoon/StudyMeter/releases/tag/win-v2.2.0-beta.2)에서 일반 Intel·AMD PC는 **x64**, Snapdragon 등 Windows on Arm PC는 **arm64**를 받으세요. 빌드 대상은 Windows 10 2004 이상이며 새로 설치할 때는 지원 중인 Windows 11을 권장합니다.
 2. 파일을 내 PC에서 계속 사용할 폴더에 옮긴 뒤 일반 사용자로 실행하세요. .NET을 따로 설치할 필요가 없습니다. 유료 코드 서명 인증서가 없는 테스트 버전이라 Windows가 확인되지 않은 게시자 경고를 표시할 수 있습니다. 저장소와 파일 해시를 확인하고 출처가 다르면 실행하지 마세요.
 3. 시작 안내에서 원하는 옵션을 고르고 **측정 시작**을 누르세요. 카메라와 글자 인식은 기본으로 꺼져 있습니다. 이 두 기능을 끈 상태로도 앱과 사이트를 구분합니다.
 4. 맥에서 받은 코드는 **스터디방 → 초대 코드로 참여**에 입력하세요. 방 이름과 방장을 확인한 뒤 닉네임으로 참여합니다. 새 방은 **방 만들기**에서 만든 후 **멤버 초대**로 코드를 복사합니다.
 5. 닫기 버튼은 창만 숨깁니다. 작업 표시줄의 숨겨진 아이콘에서 StudyMeter를 눌러 다시 열고, 오른쪽 클릭으로 완전히 종료합니다. 다음 실행 때 측정 상태를 이어 갑니다.
+
+## 티어와 트레이
+
+- 사이드바 하단 내 티어에 마우스를 잠시 두면 진행률과 승격 기록이 나옵니다. 클릭하면 고정됩니다. Esc나 바깥 클릭으로 닫을 수 있습니다.
+- 멤버에 마우스를 올리면 해당 멤버의 티어와 공부 상태가 보입니다. Windows의 애니메이션 효과를 끄면 즉시 바뀝니다.
+- 작업 표시줄의 StudyMeter를 클릭하면 활성 멤버와 순위가 표시됩니다. 오늘과 이번 주 전환은 사이드바와 공유하고, 방 선택은 별도로 유지합니다.
 
 ## 기록과 공유
 
@@ -42,7 +48,7 @@ dotnet restore Windows/StudyMeter
 dotnet publish Windows/StudyMeter -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o app
 ```
 
-- 윈도우에서 `app\StudyMeter.exe --ui-check shots`를 실행하면 임시 기록과 테스트용 이미지로 글자 인식, 기록 복구, WPF 화면, 트레이, 탐색을 점검합니다. 실제 창이나 카메라는 읽지 않습니다.
+- 윈도우에서 `app\StudyMeter.exe --ui-check shots`를 실행하면 임시 기록과 테스트용 이미지로 글자 인식, 기록 복구, WPF 화면, 트레이, 탐색을 점검합니다. 실제 창이나 카메라는 읽지 않습니다. 결과 폴더의 checks.txt에 동작 검사와 화면 전환 소요 시간이, motion 폴더에 트레이 아이콘과 WPF 티어 애니메이션의 시간별 표본이 남습니다. 프레임 표본은 모니터의 실제 표시 속도를 의미하지 않습니다.
 - CI의 브라우저 검사는 호스팅 러너에서 새 프로필과 로컬 페이지를 사용합니다. 업데이트 교체와 복원 검사는 테스트 키가 적용된 임시 프로그램만 사용합니다.
 - 맥에서 `./Windows/check-rooms-mac.sh --live`는 먼저 Release 테스트 빌드를 마치고 서버 사용이 허가된 경우에만 실행합니다. 임시 익명 계정 두 개를 사용하며 시험 뒤 방과 프로필은 정리합니다. 서버 인증 서비스에는 익명 계정이 남을 수 있습니다.
 - 배포자는 게시 가능한 클라이언트 설정만 든 로컬 `Resources/MeterCloud.plist`로 `python3 Windows/package.py`를 실행합니다. 서명 도구는 `Windows/Signer`에 있습니다. 개인키를 저장소에 넣지 마세요. 공개 전 두 아키텍처에서 UI와 기능 검사를 통과하고 해시와 서명을 대조합니다.
