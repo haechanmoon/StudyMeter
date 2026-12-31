@@ -13,6 +13,10 @@ internal static class WindowProbe
     {
         internal static Page NoAccess => new("", Failed: true);
         internal static Page Unknown => new("");
+        // Only a transition away from a known domain can request one early
+        // recheck. This never changes how the unknown interval is classified.
+        internal int NextCheckMs(Page previous) =>
+            previous.Domain.Length != 0 && Domain.Length == 0 ? 400 : 2000;
         public override string ToString() => Domain;
     }
 

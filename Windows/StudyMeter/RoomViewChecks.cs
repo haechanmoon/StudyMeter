@@ -13,7 +13,7 @@ internal sealed partial class Desk
 {
     // Invoked only by --ui-check. Exercise actual WPF controls with the
     // in-memory roster. No NotifyIcon, cloud identity or banner is created.
-    internal void CheckRoomMotion()
+    internal void CheckRoomMotion(string motionFolder)
     {
         if (!demo || cloud != null || tray != null || fixture == null || !Ready || welcome != null)
             throw new InvalidOperationException("Room motion checks require the isolated UI fixture.");
@@ -55,11 +55,13 @@ internal sealed partial class Desk
             controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(165), TimeSeekOrigin.BeginTime);
             Check(Math.Abs(card.Opacity - 1) < .001, "member detail final opacity");
         }
-        static int[] Pixels(int count, bool active, int frame)
+        int[] Pixels(int count, bool active, int frame)
         {
             using var icon = TrayImage(count, active, frame);
             Check(icon.Handle != 0, "valid tray HICON");
             using var bitmap = icon.ToBitmap();
+            if (count is 1 or 10 || count == 0)
+                bitmap.Save(Path.Combine(motionFolder, $"tray-{count}-{active}-{frame}.png"), System.Drawing.Imaging.ImageFormat.Png);
             var rgb = new int[bitmap.Width * bitmap.Height];
             for (int y = 0; y < bitmap.Height; ++y)
                 for (int x = 0; x < bitmap.Width; ++x)
@@ -78,12 +80,18 @@ internal sealed partial class Desk
             SelectRoom(null, true);
             Draw();
             Pump(50);
+            var profile = Find(sideSlot, "내 티어");
+            Click(profile);
+            RefreshBoard();
+            Pump(55);
+            Check(profile.IsLoaded && profile.Tag is System.Windows.Controls.Primitives.Popup { IsOpen: true }, "pinned across room update");
+            Click(profile);
             var member = Find(sideSlot, peer.Name + ",");
             var peek = (MemberPeek)member.Tag;
             Check(AutomationProperties.GetName(member).Contains("진행률"), "accessible tier and progress");
             var pen = All<TextBlock>(member).Single(t => t.Text == "\uE70F");
             Check((pen.RenderTransform is TranslateTransform { HasAnimatedProperties: true }) == Motion, "writer motion preference");
-            for (int i = 0; i < 10; i++) { Hover(member, true); Hover(member, false); }
+            for (int i = 0; i < 100; i++) { Hover(member, true); Hover(member, false); }
             Pump(260);
             Check(!peek.IsOpen && peek.Entrance == null, "no late popup when crossing rows");
             Hover(member, true);
@@ -93,12 +101,30 @@ internal sealed partial class Desk
             Check(All<TextBlock>(peek.Child).Any(t => t.Text == peer.StatusText), "study run in popup");
             if (Motion) CheckFade(peek.Child, peek.Entrance!);
             else Check(peek.Entrance == null && peek.Child.Opacity == 1, "instant member details");
+            var surfaceBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Ceiling(peek.Child.RenderSize.Width), (int)Math.Ceiling(peek.Child.RenderSize.Height), 96, 96, PixelFormats.Pbgra32);
+            surfaceBitmap.Render(peek.Child);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(surfaceBitmap));
+            using (var file = File.Create(Path.Combine(motionFolder,"member.png"))) png.Save(file);
             Hover(member, false);
             Check(!peek.IsOpen && peek.Entrance == null, "hover exit");
             var surface = new Border();
             Check(MemberPeek.Reveal(surface, false) == null && !surface.HasAnimatedProperties, "reduced motion");
             CheckFade(surface, MemberPeek.Reveal(surface, true)!);
 
+            var promotion = new StudyPromotion(1, today);
+            var award = PromotionArt(promotion, true);
+            Check(award.RenderTransform is ScaleTransform { HasAnimatedProperties: true }, "promotion scale");
+            Check(PromotionArt(promotion, false).Opacity == 1, "promotion reduced motion");
+            Pump(780);
+            Check(Math.Abs(((ScaleTransform)award.RenderTransform).ScaleX - 1) < .001, "promotion at rest");
+            lastRank[peer.Id] = 99;
+            RefreshBoard();
+            var movedRow = Find(sideSlot, peer.Name + ",");
+            if (Motion) Check(movedRow.RenderTransform is TranslateTransform { HasAnimatedProperties: true }, "rank change");
+            Pump(410);
+            Check(Math.Abs(movedRow.RenderTransform.Value.OffsetY) < .01, "rank at rest");
             OpenTray();
             var panel = trayPanel ?? throw new InvalidOperationException("Missing tray popup");
             Check(panel.IsVisible && tray == null, "isolated tray opens");

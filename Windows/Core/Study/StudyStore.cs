@@ -44,7 +44,11 @@ public sealed partial class StudyStore : IDisposable
     private readonly SortedDictionary<DateOnly, Ledger> history = [];
     private readonly HashSet<DateOnly> unreadable = [];
     private readonly HashSet<DateOnly> pending = [];
-    private bool invalidRules, unavailable, failedSave, titleError;
+    // A durable time ledger can outlive a transient Windows account protection failure.
+    // Retry only affected dates. Never copy plaintext into the ledger or a sidecar.
+    private readonly HashSet<DateOnly> titleWrites = [];
+    private readonly HashSet<DateOnly> titleReads = [];
+    private bool invalidRules, unavailable, failedSave;
     private long? lastFlush;
     private DateTimeOffset? mark;
     private long markUptime;
@@ -63,7 +67,8 @@ public sealed partial class StudyStore : IDisposable
         : failedSave ? "기록을 저장하지 못했어요. 저장 공간과 권한을 확인해 주세요."
         : unreadable.Count > 0 ? "열 수 없는 날짜가 있어요. 원본을 보존하고 해당 날짜의 기록을 중지했어요."
         : invalidRules ? "분류 설정을 읽을 수 없어 기본 규칙을 사용해요."
-        : titleError ? "대화 제목을 확인할 수 없어요. 공부 시간은 계속 기록해요."
+        : titleWrites.Count != 0 ? "공부 시간은 저장했어요. Windows에서 대화 제목을 암호화하지 못해 다음 저장 때 다시 시도해요."
+        : titleReads.Count != 0 ? "이 Windows 계정에서 대화 제목을 열지 못했어요. 기존 제목은 보존하고 공부 시간은 계속 기록해요."
         : null;
 
     public StudyStore(string folder, Func<byte[],byte[]>? protect = null, Func<byte[],byte[]>? unprotect = null)
@@ -170,9 +175,9 @@ public sealed partial class StudyStore : IDisposable
         apps = newApps;
     }
 
-    private Dictionary<int,string> OpenTitles(Ledger log)
+    private Dictionary<int,string> OpenTitles(DateOnly day,Ledger log)
     {
-        if (log.Opened != null) return log.Opened;
+        if (log.Opened != null && !log.TitlesBroken) return log.Opened;
         if (log.Titles != null)
         {
             try
@@ -181,23 +186,26 @@ public sealed partial class StudyStore : IDisposable
                 byte[] bytes = unprotect(log.Titles);
                 var titles = JsonSerializer.Deserialize<Dictionary<int,string>>(bytes);
                 if (titles == null || titles.Any(x => x.Key <= 0 || CleanChatTitle(x.Value) == null)) throw new JsonException();
+                if (log.TitlesBroken) log.Cached = null;
+                log.TitlesBroken = false;
+                titleReads.Remove(day);
                 return log.Opened = titles;
             }
             catch (Exception)
             {
                 // A different Windows user cannot decode this private map.
                 // Keep the original ciphertext intact when new time is saved.
-                titleError = true;
+                titleReads.Add(day);
                 log.TitlesBroken = true;
             }
         }
         return log.Opened = [];
     }
 
-    private int TitleId(Ledger log,string? title)
+    private int TitleId(DateOnly day,Ledger log,string? title)
     {
         if (title == null) return 0;
-        var titles = OpenTitles(log);
+        var titles = log.Opened ?? OpenTitles(day,log);
         if (log.TitlesBroken) return 0;
         foreach (var pair in titles) if (pair.Value == title) return pair.Key;
         // A failed title write can leave an unknown id in the durable study
@@ -211,34 +219,54 @@ public sealed partial class StudyStore : IDisposable
         return id;
     }
 
-    private void WriteDay(DateOnly day,Ledger log)
+    private void WriteDay(DateOnly day,Ledger log,bool titlesOnly = false)
     {
         if (unavailable || unreadable.Contains(day)) throw new IOException();
+        byte[]? ciphertext = null;
         if (log.TitleChanged)
         {
-            if (protect != null && unprotect != null && log.Opened != null)
+            try
             {
+                if (protect == null || unprotect == null || log.Opened == null || log.TitlesBroken)
+                    throw new IOException();
+                var encoded = JsonSerializer.SerializeToUtf8Bytes(log.Opened);
                 try
                 {
-                    log.Titles = protect(JsonSerializer.SerializeToUtf8Bytes(log.Opened));
-                    log.TitleChanged = false;
+                    var result = protect(encoded);
+                    if (result is not { Length: > 0 }) throw new IOException();
+                    ciphertext = result;
                 }
-                catch (Exception) { titleError = true; } // Never write a plaintext fallback.
+                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(encoded); }
+            }
+            catch (Exception)
+            {
+                // The previous protected index stays intact. If the time data is
+                // already durable, don't rewrite the same file on every retry.
+                if (titlesOnly) return;
             }
         }
-        Atomic(PathFor(day),log);
+        // Commit the new protected index only after the entire file is durable.
+        Atomic(PathFor(day),new Ledger { Rows = log.Rows, Titles = ciphertext ?? log.Titles });
+        if (ciphertext != null)
+        {
+            log.Titles = ciphertext;
+            log.TitleChanged = false;
+        }
+        if (log.TitleChanged) titleWrites.Add(day);
+        else titleWrites.Remove(day);
     }
 
     public void Flush()
     {
-        foreach (var day in pending.ToArray())
+        foreach (var day in titleReads.ToArray()) OpenTitles(day,history[day]);
+        foreach (var day in pending.Union(titleWrites).ToArray())
         {
             try
             {
-                WriteDay(day,history[day]);
+                WriteDay(day,history[day],titlesOnly:!pending.Contains(day));
                 pending.Remove(day);
             }
-            catch (Exception ex) when (FileError(ex)) { }
+            catch (Exception ex) when (FileError(ex)) { pending.Add(day); }
         }
         failedSave = pending.Count != 0;
     }
@@ -305,7 +333,7 @@ public sealed partial class StudyStore : IDisposable
         if (unavailable || unreadable.Contains(day)) { runningMs = 0; return; }
         if (!history.TryGetValue(day,out var log)) history[day] = log = new Ledger { Rows = [] };
         var next = new StudySpan(start,length,kind,kind == StudyKind.Away ? "" : source.App,
-            kind == StudyKind.Away ? "" : source.Domain,kind == StudyKind.Study ? TitleId(log,source.ChatTitle) : 0);
+            kind == StudyKind.Away ? "" : source.Domain,kind == StudyKind.Study ? TitleId(day,log,source.ChatTitle) : 0);
         int added = InsertUncovered(log.Rows,next);
         if (added != length) runningMs = 0;
         if (added == 0) return;
@@ -351,7 +379,7 @@ public sealed partial class StudyStore : IDisposable
     {
         if (!history.TryGetValue(day,out var log))
             return new DayStats(day,[],null,unavailable || unreadable.Contains(day));
-        return log.Cached ??= new DayStats(day,log.Rows,()=>OpenTitles(log));
+        return log.Cached ??= new DayStats(day,log.Rows,()=>OpenTitles(day,log));
     }
 
     // Presence needs only aggregate durations. Never load conversation titles,

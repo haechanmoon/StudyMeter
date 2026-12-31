@@ -102,8 +102,83 @@ internal static class UI
         };
     public static Border Card(UIElement body, double pad = 18) => Box(body, Paper, 15, pad, Stroke);
     public static Border Rule(double y = 10) => new() { Height = 1, Background = Stroke, Margin = new(0, y, 0, y) };
+    // Keep the native viewer, scroll commands and thumb. Only the vertical
+    // bar's paint changes, and Windows retains control in high contrast.
+    private sealed class MeterScrollViewer : ScrollViewer
+    {
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            if (Dark && !SystemParameters.HighContrast &&
+                GetTemplateChild("PART_VerticalScrollBar") is ScrollBar bar)
+                bar.Template = DarkBar.Value;
+        }
+    }
+
+    static readonly Lazy<ControlTemplate> DarkBar = new(() => (ControlTemplate)XamlReader.Parse("""
+        <ControlTemplate TargetType="ScrollBar" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <ControlTemplate.Resources>
+            <Style x:Key="Step" TargetType="RepeatButton">
+              <Setter Property="Focusable" Value="False"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="RepeatButton">
+                    <Border x:Name="hit" Background="Transparent" CornerRadius="4">
+                      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hit" Property="Background" Value="#36363C"/></Trigger>
+                      <Trigger Property="IsPressed" Value="True"><Setter TargetName="hit" Property="Background" Value="#4A4A52"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ControlTemplate.Resources>
+          <Grid Background="Transparent">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <RepeatButton Style="{StaticResource Step}" Command="{x:Static ScrollBar.LineUpCommand}"
+                          Height="{DynamicResource {x:Static SystemParameters.VerticalScrollBarButtonHeightKey}}">
+              <Path Data="M0,4 L4,0 8,4" Stroke="#B8BAC4" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+            </RepeatButton>
+            <Track Grid.Row="1" x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Style="{StaticResource Step}" Command="{x:Static ScrollBar.PageUpCommand}"/>
+              </Track.DecreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Focusable="False">
+                  <Thumb.Template>
+                    <ControlTemplate TargetType="Thumb">
+                      <Border Background="Transparent" Padding="4,0">
+                        <Border x:Name="grip" Background="#787A84" CornerRadius="5"/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="grip" Property="Background" Value="#A2A4AE"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="grip" Property="Background" Value="#C6C8D1"/></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Style="{StaticResource Step}" Command="{x:Static ScrollBar.PageDownCommand}"/>
+              </Track.IncreaseRepeatButton>
+            </Track>
+            <RepeatButton Grid.Row="2" Style="{StaticResource Step}" Command="{x:Static ScrollBar.LineDownCommand}"
+                          Height="{DynamicResource {x:Static SystemParameters.VerticalScrollBarButtonHeightKey}}">
+              <Path Data="M0,0 L4,4 8,0" Stroke="#B8BAC4" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+            </RepeatButton>
+          </Grid>
+        </ControlTemplate>
+        """));
+
     public static ScrollViewer Scroll(UIElement child, double max = double.PositiveInfinity) =>
-        new()
+        new MeterScrollViewer()
         {
             Content = child,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,

@@ -44,6 +44,7 @@ public static class StudyChecks
             RuleEditing(Path.Combine(root,"rules"));
             Timing(Path.Combine(root,"timing"));
             Conversations(Path.Combine(root,"titles"));
+            RetryTitles(Path.Combine(root,"title-retry"));
             Corrections(Path.Combine(root,"corrections"));
             Statistics(Path.Combine(root,"stats"));
             FirstDayPreview(Path.Combine(root,"first"));
@@ -241,6 +242,56 @@ public static class StudyChecks
             "ChatGPT","새 채팅","(1) Settings","temporary chat (1)","임시 채팅",new string('x',5000)})
             Verify(StudyStore.CleanChatTitle(secret)==null,"discard sensitive or generic title");
         Verify(StudyStore.CleanChatTitle("(2+) ChatGPT - 인덱스\n정리")=="인덱스 정리","title cleanup");
+    }
+
+    private static void RetryTitles(string path)
+    {
+        // A transient failure in the injected provider, never a real Windows account.
+        static byte[] Fixture(byte[] input) => input.Select(x => (byte)(x ^ 0xA5)).ToArray();
+        bool locked = false;
+        int calls = 0;
+        byte[] Protect(byte[] input)
+        {
+            calls++;
+            if (locked) throw new System.Security.Cryptography.CryptographicException();
+            return Fixture(input);
+        }
+        const string first = "Private first conversation", second = "Private second conversation";
+        string Disk() => File.ReadAllText(Directory.GetFiles(Path.Combine(path,"Days")).Single());
+        string? Index() => System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(Disk())
+            .GetProperty("Titles").GetString();
+        using (var store = new StudyStore(path,Protect,Fixture))
+        {
+            Capture(store,Monday,0,10_000,new("ChatGPT",ChatTitle:first));
+            string? original = Index();
+            locked = true;
+            Capture(store,Monday,1,10_000,new("ChatGPT",ChatTitle:second));
+            Verify(store.Complete && store.Error != null && store.Day(Monday).StudyMs == 20_000,"time succeeds despite title failure");
+            Verify(original != null && Index()==original && !Disk().Contains("Private"),"failed write preserves ciphertext");
+            using (var temporary = new StudyStore(path,Fixture,Fixture))
+            {
+                var chats = temporary.Day(Monday).Chats;
+                Verify(chats.Single(c => c.Title == first).Ms==10_000 && chats.Single(c => c.Title=="제목 미확인").Ms==10_000,
+                    "unprotected title is never written or assigned to a previous conversation");
+            }
+            int before = calls;
+            store.Flush();
+            Verify(calls==before+1 && Index()==original && store.Error != null,"repeat failure still pending");
+            locked = false;
+            store.Flush();
+            Verify(calls==before+2 && Index()!=original && store.Error==null,"title retry succeeds without new samples");
+            store.Flush();
+            Verify(calls==before+2,"successful retry retires pending title");
+        }
+        locked = true;
+        using var reopened = new StudyStore(path,Fixture,b=>locked ? throw new IOException() : Fixture(b));
+        Verify(reopened.Day(Monday).Chats.Single().Title=="제목 미확인" && reopened.Error!=null,"transient read failure");
+        locked = false;
+        reopened.Flush();
+        var recovered = reopened.Day(Monday);
+        Verify(recovered.Chats.Single(c=>c.Title==first).Ms==10_000 &&
+            recovered.Chats.Single(c=>c.Title==second).Ms==10_000 && reopened.Error==null,
+            "reopened protected titles recover without new samples");
     }
 
     private static void Corrections(string path)

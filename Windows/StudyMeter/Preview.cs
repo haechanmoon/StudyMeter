@@ -177,8 +177,17 @@ internal sealed partial class Desk
             Shot(theme + "-join", Box(RoomFormView(this, true), Paper, 0, 24), 408);
         }
         railHidden = false; weekRanks = false; page = 0; Draw(); UpdateLayout();
-        CheckProfileMotion();
-        CheckRoomMotion();
+        var motionFolder = Directory.CreateDirectory(Path.Combine(destination, "motion")).FullName;
+        var scrolling = Scroll(new Border { Height = 900 }, 140);
+        scrolling.Measure(new Size(280, 140));
+        scrolling.Arrange(new Rect(0, 0, 280, 140));
+        scrolling.UpdateLayout();
+        scrolling.ScrollToVerticalOffset(80);
+        scrolling.UpdateLayout();
+        var bar = scrolling.Template.FindName("PART_VerticalScrollBar", scrolling) as ScrollBar;
+        Require(scrolling.VerticalOffset > 0 && bar?.Track?.Thumb != null, "scroll and drag thumb");
+        CheckProfileMotion(motionFolder);
+        CheckRoomMotion(motionFolder);
         var costs = new List<double>();
         for (int i = 0; i < 100; i++)
         {
@@ -191,7 +200,8 @@ internal sealed partial class Desk
         File.WriteAllLines(Path.Combine(destination, "checks.txt"), [
             "Onboarding: skip, back, persist progress, camera and OCR off, confirm, start and stop.",
             "Tier: 200ms hover, intermediate animation, reverse, leave, pin/unpin, reduced motion.",
-            "Rooms: hover, focus, room switching, tray motion, ranks, dates, navigation.",
+            "Rooms: 100 rapid passes, member hover, room switching, 42 native icon frames, ranks, dates, navigation.",
+            "Promotion, pinned tier after sync, scroll track and scroll offset tested.",
             FormattableString.Invariant($"Navigation and layout (100 samples, ms): median {costs[49]:0.0}, p95 {costs[94]:0.0}, peak {costs[^1]:0.0}"),
             storageIssue ?? "Protected title storage passed."
         ]);

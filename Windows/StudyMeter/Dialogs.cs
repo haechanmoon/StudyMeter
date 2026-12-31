@@ -98,6 +98,7 @@ internal sealed partial class Desk
             PopupAnimation = PopupAnimation.None,
             StaysOpen = true
         };
+        anchor.Tag = popup;
         var delay = new System.Windows.Threading.DispatcherTimer();
         bool pinned = false, hovering = false, closing = false;
         int transition = 0;
@@ -133,7 +134,7 @@ internal sealed partial class Desk
             // Reverse from the current presentation value, even midway through a fade.
             var scale = (ScaleTransform)card.RenderTransform;
             double end = show ? 1 : 0, target = show ? 1 : .965;
-            var time = TimeSpan.FromMilliseconds(show ? 160 : 115);
+            var time = TimeSpan.FromMilliseconds(150);
             DoubleAnimation Tween(double from, double to) => new(from, to, time)
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
@@ -267,16 +268,21 @@ internal sealed partial class Desk
             Place(Txt("월요일부터 토요일까지 6분마다 1점씩 쌓여요. 8시간을 채우면 보너스 20점을 더해 총 100점이에요. 마스터부터 24점마다 1 LP가 올라요.", 13, false, Muted, true), 0, 8, 0, 10),
             rules, Rule(13), Txt("승격 기록", 16, true), Place(promo.Children.Count > 0 ? (FrameworkElement)promo : Txt("처음 승격한 날부터 여기에 남아요.", 13, false, Muted), 0, 8));
     }
-    void Celebrate(StudyPromotion item)
+    FrameworkElement PromotionArt(StudyPromotion item, bool animate)
     {
         var art = Center(Crest(new StudyTier((long)item.Points * StudyTier.PerPoint), 138));
-        if (Motion)
+        if (animate)
         {
             var scale = new ScaleTransform(1, 1);
             art.RenderTransform = scale; art.RenderTransformOrigin = new(.5, .5);
             var a = new DoubleAnimation(.54, 1, TimeSpan.FromMilliseconds(630)) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = .6 } };
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, a); scale.BeginAnimation(ScaleTransform.ScaleYProperty, a); Fade(art, .38);
         }
+        return art;
+    }
+    void Celebrate(StudyPromotion item)
+    {
+        var art = PromotionArt(item, Motion);
         var host = Dialog("티어 승격", 358);
         host.Content = Box(Col(art, Center(Txt(item.Name, 25, true)), Place(Center(Txt("한 단계 더 올라왔어요!", 15, false, Muted)), 0, 9, 0, 22),
             Center(Cmd("확인", host.Close))), Paper, 0, 24);

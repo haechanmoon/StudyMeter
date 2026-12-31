@@ -179,7 +179,7 @@ internal sealed partial class Desk
         internal static AnimationClock? Reveal(UIElement card, bool animate)
         {
             if (!animate) return null;
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(155))
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
@@ -281,7 +281,7 @@ internal sealed partial class Desk
             if (lastRank.TryGetValue(p.Id, out int prior) && prior != now && Motion)
             {
                 var t = new TranslateTransform(); b.RenderTransform = t;
-                t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Math.Sign(prior - now) * 12, 0, TimeSpan.FromMilliseconds(230)));
+                t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(Math.Sign(prior - now) * 12, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
             }
             lastRank[p.Id] = now;
         }

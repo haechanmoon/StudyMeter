@@ -15,7 +15,7 @@ public sealed class StudySensors : IDisposable
     DesktopForeground foreground;
     Task? browserProbe, ocrProbe;
     long lastSample, lastCamera, lastOcr, generation, waitingForPage;
-    int browserErrors;
+    int browserErrors, sampleInterval = 2000;
     bool? present;
     bool running, disposed, cameraEnabled, ocrEnabled, manualCamera, recognized;
     string? cameraId, cameraWarning, ocrWarning;
@@ -174,6 +174,7 @@ public sealed class StudySensors : IDisposable
         windowScope = new CancellationTokenSource();
         foreground = default;
         lastSample = waitingForPage = 0;
+        sampleInterval = 2000;
         page = WindowProbe.Page.Unknown;
         recognized = lecture = false;
         browserErrors = 0;
@@ -182,8 +183,8 @@ public sealed class StudySensors : IDisposable
 
     void Tick(object? _, EventArgs __) => Inspect();
 
-    // Fast path polls only the active HWND. Browser access is bounded to one
-    // request per two seconds per foreground generation, OCR once a minute.
+    // Fast path polls only the active HWND. Browser checks normally run every
+    // two seconds, with one early retry on tab changes. OCR runs once a minute.
     void Inspect()
     {
         if (disposed || !running || desktop.Pause.Suspended) return;
@@ -198,7 +199,7 @@ public sealed class StudySensors : IDisposable
             waitingForPage = 0;
             Changed?.Invoke(null);
         }
-        if (!switched && lastSample != 0 && now - lastSample < 2000) return;
+        if (!switched && lastSample != 0 && now - lastSample < sampleInterval) return;
         if (!desktop.Accessible) front = default;
         switched = front != foreground;
         if (switched)
@@ -212,6 +213,7 @@ public sealed class StudySensors : IDisposable
             }
         }
         lastSample = now;
+        sampleInterval = 2000;
         if (app.Length == 0 || front.Pid == 0)
         {
             if (!manualCamera && (cameraScope != null || present.HasValue)) CancelCamera();
@@ -291,6 +293,7 @@ public sealed class StudySensors : IDisposable
         if (!Active(epoch, front)) return;
         waitingForPage = 0;
         browserErrors = read.Failed && id != "chatgpt" ? browserErrors + 1 : 0;
+        if (id is "chrome" or "msedge") sampleInterval = read.NextCheckMs(page);
         page = read;
         lecture = video;
         Publish();

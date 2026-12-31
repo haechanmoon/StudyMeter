@@ -14,6 +14,14 @@ public static class SensorChecks
             if (!ok) throw new InvalidOperationException("Sensor check failed: " + label);
             checks++;
         }
+        var git = new WindowProbe.Page("github.com");
+        var video = new WindowProbe.Page("youtube.com");
+        foreach (var transition in new[] { WindowProbe.Page.Unknown, WindowProbe.Page.NoAccess })
+        {
+            Check(transition.NextCheckMs(video) == 400, "early recheck on missing domain");
+            Check(transition.NextCheckMs(transition) == 2000, "no repeated retry");
+            Check(git.NextCheckMs(transition) == 2000 && video.NextCheckMs(git) == 2000, "normal cadence");
+        }
         var state = new DesktopPause();
         Check(!state.Suspended, "initially awake");
         state.Session(7);

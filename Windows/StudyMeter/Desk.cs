@@ -55,7 +55,7 @@ internal sealed partial class Desk : Window
             try { cloud = Launcher.Connect(folder); } catch (RoomException ex) { uiWarning = ex.Message; }
             if (cloud != null)
             {
-                cloud.Changed += () => Dispatcher.InvokeAsync(() => { if (!leaving) { ReconcileAlerts(); DrawSide(); UpdateTray(); } });
+                cloud.Changed += () => Dispatcher.InvokeAsync(() => { if (!leaving) { ReconcileAlerts(); RefreshBoard(); UpdateTray(); } });
                 cloud.StudyStarted += p => Dispatcher.InvokeAsync(() => Notify(p));
             }
             store.Promoted += p => Dispatcher.InvokeAsync(() => { if (!leaving && IsVisible && IsActive && welcome == null) Celebrate(p); });
@@ -127,7 +127,7 @@ internal sealed partial class Desk : Window
         if (previousFrame != stamp)
         {
             previousFrame = stamp;
-            if (IsVisible && welcome == null) { DrawSide(); DrawMain(); }
+            if (IsVisible && welcome == null) { RefreshBoard(); DrawMain(); }
         }
     }
     void Publish()
@@ -213,6 +213,22 @@ internal sealed partial class Desk : Window
         grid.Children.Add(Place(content, compact ? 26 : 34, 0, compact ? 26 : 34, compact ? 18 : 30));
         mainSlot.Child = grid;
     }
+    // Room sync should never unload the active profile button. Doing that
+    // closes its popup even when the user explicitly pinned it.
+    Border? roomHost, profileHost;
+    (string name, long units, bool complete) profileKey;
+    (string, long, bool) ProfileKey() => (ProfileName, store.Tier.Units, store.Complete);
+    void RefreshBoard()
+    {
+        if (welcome != null || leaving || railHidden || roomHost == null || profileHost == null) return;
+        var next = ProfileKey();
+        if (next != profileKey && profileHost.Child is Button b && b.Tag is Popup { IsOpen: false } && !b.IsMouseOver)
+        {
+            profileKey = next;
+            profileHost.Child = Profile();
+        }
+        roomHost.Child = RoomBoard(false);
+    }
     void DrawSide()
     {
         if (welcome != null || leaving || railHidden) return;
@@ -229,9 +245,12 @@ internal sealed partial class Desk : Window
                 page == i ? Pick : null, compact ? 34 : 38, 8, true), 0, 0, 0, 3));
         }
         DockPanel.SetDock(menu, Dock.Top); rail.Children.Add(menu);
-        var bottom = Col(Rule(7), Pair(Profile(), IconBtn("\uE713", "설정", Settings, 16), 4));
+        profileKey = ProfileKey();
+        profileHost = new Border { Child = Profile() };
+        var bottom = Col(Rule(7), Pair(profileHost, IconBtn("\uE713", "설정", Settings, 16), 4));
         DockPanel.SetDock(bottom, Dock.Bottom); rail.Children.Add(bottom);
-        rail.Children.Add(Place(RoomBoard(false), 3, compact ? 9 : 15, 3));
+        roomHost = new Border { Child = RoomBoard(false) };
+        rail.Children.Add(Place(roomHost, 3, compact ? 9 : 15, 3));
         sideSlot.Child = Box(Place(rail, compact ? 8 : 13, 0, compact ? 8 : 13, 13), Rail, 0);
     }
     void Zoom() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

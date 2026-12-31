@@ -11,7 +11,7 @@ namespace StudyMeter;
 // dispatcher so the hover timer and the presentation clocks both advance.
 internal sealed partial class Desk
 {
-    internal void CheckProfileMotion()
+    internal void CheckProfileMotion(string motionFolder)
     {
         if (!demo || !IsLoaded) throw new InvalidOperationException("Profile checks require the isolated preview window.");
         var limit = Stopwatch.StartNew();
@@ -28,7 +28,7 @@ internal sealed partial class Desk
             tick.Tick += (_, _) =>
             {
                 passed = ready();
-                if (passed || watch.ElapsedMilliseconds >= ms || limit.ElapsedMilliseconds > 8000) frame.Continue = false;
+                if (passed || watch.ElapsedMilliseconds >= ms || limit.ElapsedMilliseconds > 16500) frame.Continue = false;
             };
             tick.Start();
             try { Dispatcher.PushFrame(frame); }
@@ -45,6 +45,7 @@ internal sealed partial class Desk
             RoutedEvent = on ? Mouse.MouseEnterEvent : Mouse.MouseLeaveEvent
         });
 
+        var observations = new List<string> { "cycle,elapsed_ms,opacity,scale" };
         foreach (bool animate in new[] { true, false })
         {
             System.Windows.Controls.Primitives.Popup popup = null!;
@@ -67,6 +68,31 @@ internal sealed partial class Desk
                 Hover(anchor, false);
                 Wait(235);
                 Verify(!popup.IsOpen, "cancelled hover");
+                if (animate)
+                {
+                    // Collect actual WPF presentation values, not a theoretical
+                    // FPS estimate or a hidden window's display refresh rate.
+                    for (int cycle = 1; cycle <= 5; cycle++)
+                    {
+                        var clock = Stopwatch.StartNew();
+                        void Sample(object? sender, EventArgs e)
+                        {
+                            if (!popup.IsOpen || popup.Child is not { RenderTransform: ScaleTransform s } c) return;
+                            observations.Add(FormattableString.Invariant($"{cycle},{clock.Elapsed.TotalMilliseconds:0.00},{c.Opacity:0.0000},{s.ScaleX:0.0000}"));
+                        }
+                        CompositionTarget.Rendering += Sample;
+                        try
+                        {
+                            Hover(anchor, true);
+                            WaitFor(Settled, "repeat open");
+                            Verify(clock.ElapsedMilliseconds >= 170, "early reveal");
+                            Hover(anchor, false);
+                            WaitFor(() => !popup.IsOpen, "repeat dismissal");
+                        }
+                        finally { CompositionTarget.Rendering -= Sample; }
+                    }
+                    File.WriteAllLines(Path.Combine(motionFolder, "tier.csv"), observations);
+                }
                 Hover(anchor, true);
                 WaitFor(() => popup.IsOpen, "hover shows panel");
                 if (animate)
