@@ -43,9 +43,15 @@ internal sealed partial class Desk
             Link("닉네임과 공부 시작 알림",()=>{host.Close();RoomPreferences();}));
         var sites=Pair(SettingTitle("\uE774","Chrome 및 Edge"),
             Link("사이트 관리",()=>{host.Close();Sites();}));
+        var ocrNote=SettingNote("");
+        void DescribeOcr()=>ocrNote.Text=prefs.Ocr && !OfflineOcr.Available
+            ? OfflineOcr.FallbackMessage
+            : "현재 창에서 한국어와 영어를 이 PC에서만 인식해요. 이미지와 글자는 저장하지 않아요.";
+        DescribeOcr();
         var ocr=Check("미분류 앱의 화면 글자 인식",prefs.Ocr,value=>{
             prefs.Ocr=value;
             if (sensors!=null) sensors.OcrEnabled=value;
+            DescribeOcr();
             Save();
         });
         var cameraControls=Box(null);
@@ -75,9 +81,17 @@ internal sealed partial class Desk
             startup,startupIssue,rooms,Rule(10),
             sites,SettingNote("맨 앞에 있는 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."),
             Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."),0,3),
-            Rule(10),ocr,SettingNote("현재 창의 글자로 공부 여부를 확인해요. 이미지는 저장하지 않아요."),
+            Rule(10),Pair(ocr,Link("오픈소스 안내",OcrNotices,Muted,12.5)),ocrNote,
             Rule(10),camera,cameraNote,cameraControls,Rule(10),
             Pair(updates,check),about),Paper,0,22);
+    }
+
+    void OcrNotices()
+    {
+        using var notices=typeof(Desk).Assembly.GetManifestResourceStream("StudyMeter.Ocr.Notices");
+        if (notices==null) return;
+        using var reader=new StreamReader(notices);
+        Popup("화면 글자 인식 오픈소스 안내",Txt(reader.ReadToEnd(),13,false,Ink,true),600);
     }
 
     FrameworkElement CameraSettings(Window host)

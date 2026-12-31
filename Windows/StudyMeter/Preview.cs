@@ -19,7 +19,7 @@ internal sealed partial class Desk
         Directory.CreateDirectory(folder);
         try{
             System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
-            SensorChecks.Run();
+            SensorChecks.Run();OfflineOcr.Verify(); Console.WriteLine("PASS local OCR, Korean + English bitmap recognition");
             var window=new Desk(scratch.FullName,true);
             window.ShowInTaskbar=false;
             window.WindowStartupLocation=WindowStartupLocation.Manual;

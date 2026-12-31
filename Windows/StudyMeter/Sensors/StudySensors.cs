@@ -313,7 +313,7 @@ public sealed class StudySensors : IDisposable
             return;
         }
         if (!Active(epoch,front) || !ocrEnabled || limit.IsCancellationRequested) return;
-        ocrWarning = null;
+        ocrWarning = OfflineOcr.Available ? null : OfflineOcr.FallbackMessage;
         recognized = found && ShouldOcr?.Invoke(app,appId) == true;
         Publish();
     }

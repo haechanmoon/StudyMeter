@@ -43,13 +43,13 @@ internal sealed class OfflineFeed : HttpMessageHandler
             using var key = RSA.Create(3072);
             Environment.SetEnvironmentVariable("SM_SMOKE_SPKI", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
             expected = new("2.2.0.2", "win-v2.2.0-beta.2", WindowsAsset.Measure(payload),
-                new WindowsAsset(1, Convert.ToHexString(SHA256.HashData([1]))));
+                WindowsAsset.Measure(payload));
             var manifest = JsonSerializer.SerializeToUtf8Bytes(expected);
             var signature = key.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
             var data = JsonSerializer.SerializeToUtf8Bytes(new { Manifest = manifest, Signature = signature });
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) });
         }
-        if (message.RequestUri != expected?.Download("x64") || Count != 2) throw new InvalidDataException();
+        if (message.RequestUri != expected?.Download(Test.Cpu) || Count != 2) throw new InvalidDataException();
         HttpContent content;
         if (Test.Mode == "tamper")
         {
@@ -64,6 +64,7 @@ internal sealed class OfflineFeed : HttpMessageHandler
 
 internal static class Test
 {
+    public static string Cpu => System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
     public static string Mode => Environment.GetEnvironmentVariable("SM_SMOKE_MODE") ?? "";
     public static string DirectoryPath => Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(),
         "StudyMeter-smoke-" + Environment.GetEnvironmentVariable("SM_SMOKE_ID"), Mode);
@@ -76,7 +77,7 @@ internal static class Test
         var executable = Path.Combine(DirectoryPath, "StudyMeter.exe");
         var isWorker = args is ["--apply-meter-update", _, _];
         var expectedPath = isWorker ? Path.Combine(DirectoryPath, ".StudyMeter-update-" + args[2],
-            WindowsRelease.FileName("x64")) : executable;
+            WindowsRelease.FileName(Cpu)) : executable;
         if (!string.Equals(expectedPath, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) ||
             FileVersionInfo.GetVersionInfo(executable).FileDescription != "StudyMeter disposable update fixture")
             return 91;

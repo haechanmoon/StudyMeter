@@ -1,0 +1,23 @@
+<Project>
+  <!-- Use only the two native runtime libraries, not the CLI, PDF/URL readers,
+       managed wrappers or desktop-only build targets. 5.5.5 has both Windows
+       architectures without the extra ARM64 curl/archive dependencies. -->
+  <ItemGroup>
+    <PackageDownload Include="TesseractOCR" Version="[5.5.5]" />
+    <PackageDownload Include="TesseractOCR.Languages.English" Version="[1.0.0]" />
+    <PackageDownload Include="TesseractOCR.Languages.Korean" Version="[1.0.0]" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)/tesseractocr.languages.english/1.0.0/tessdata/eng.traineddata" LogicalName="StudyMeter.Ocr.eng" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)/tesseractocr.languages.korean/1.0.0/tessdata/kor.traineddata" LogicalName="StudyMeter.Ocr.kor" />
+    <EmbeddedResource Include="../THIRD-PARTY.md" LogicalName="StudyMeter.Ocr.Notices" />
+  </ItemGroup>
+  <PropertyGroup>
+    <_MeterOcrRid>$(RuntimeIdentifier)</_MeterOcrRid>
+    <_MeterOcrRid Condition="'$(_MeterOcrRid)'=='' and '$(PROCESSOR_ARCHITECTURE)'=='ARM64'">win-arm64</_MeterOcrRid>
+    <_MeterOcrRid Condition="'$(_MeterOcrRid)'==''">win-x64</_MeterOcrRid>
+    <_MeterOcrLib>$(NuGetPackageRoot)/tesseractocr/5.5.5/runtimes/$(_MeterOcrRid)/native</_MeterOcrLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(_MeterOcrLib)/tesseract55.dll;$(_MeterOcrLib)/leptonica-1.87.0.dll"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -99,6 +99,16 @@ public static class SensorChecks
             "kakaotalk","discord","explorer","slack","olk","terminal","firefox","mstsc","keepassxc","authenticator","logonui",""})
             Check(!ForegroundOcr.Eligible(app), "no OCR on protected app");
         Check(ForegroundOcr.Eligible("notepad"), "ordinary unknown app may be eligible");
+        foreach (int used in new[]{int.MinValue,-1,0,1,4095,4096,4097,int.MaxValue})
+        foreach (bool visible in new[]{true,false})
+        foreach (bool readOnly in new[]{true,false})
+        foreach (bool hidden in new[]{true,false})
+        {
+            int remaining=ForegroundOcr.ReadingLimit(used,visible,readOnly,hidden);
+            if (used<0 || used>=4096 || !visible || !readOnly || hidden)
+                Check(remaining==0,"offscreen, editable, mixed, hidden or over-limit document is never read");
+            else Check(remaining>0 && remaining+used==4096,"bounded visible document");
+        }
         Check(ForegroundOcr.Size(159,900) == null && ForegroundOcr.Size(int.MaxValue,300) == null, "unsafe window dimensions");
         foreach (int width in new[]{160,320,800,1280,1920,2560,3440,3840})
         foreach (int height in new[]{160,600,720,1080,1440,2160})

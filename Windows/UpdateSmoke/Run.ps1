@@ -1,17 +1,18 @@
-# Run on Windows x64 with the .NET 10 SDK. Uses only throwaway executables.
+# Run on Windows x64 or ARM64 with the .NET 10 SDK. Uses only throwaway executables.
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Run this smoke test in PowerShell on Windows.' }
 $id = [Guid]::NewGuid().ToString('N')
 $parent = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $root = Join-Path $parent "StudyMeter-smoke-$id"
 $project = Join-Path $PSScriptRoot 'UpdateSmoke.csproj'
+$rid = "win-" + ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())
 $null = New-Item -ItemType Directory -Path $root
 
 try {
     foreach ($suffix in @(1, 2)) {
         $output = Join-Path $root "v$suffix"
         $artifacts = Join-Path $root "build$suffix"
-        dotnet publish $project --configuration Release -r win-x64 --self-contained true --artifacts-path $artifacts --output $output "-p:FileVersion=2.2.0.$suffix" "-p:AssemblyVersion=2.2.0.$suffix" "-p:Version=2.2.0-beta.$suffix"
+        dotnet publish $project --configuration Release -r $rid --self-contained true --artifacts-path $artifacts --output $output "-p:FileVersion=2.2.0.$suffix" "-p:AssemblyVersion=2.2.0.$suffix" "-p:Version=2.2.0-beta.$suffix"
         if ($LASTEXITCODE -ne 0) { throw 'Could not build test applications.' }
     }
 

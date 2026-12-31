@@ -18,6 +18,7 @@
    <Resource Include="Assets/Fonts/*.otf"/>
    <Resource Include="Assets/Fonts/OFL.txt"/>
    <Resource Include="../../Resources/TierCrests/*.png" Link="Assets/TierCrests/%(Filename)%(Extension)"/>
-   <EmbeddedResource Condition="Exists('../../Resources/MeterCloud.plist')" Include="../../Resources/MeterCloud.plist" LogicalName="StudyMeter.Cloud"/>
+   <EmbeddedResource Condition="Exists('$(CloudConfig)')" Include="$(CloudConfig)" LogicalName="StudyMeter.Cloud"/>
  </ItemGroup>
+ <Import Project="Ocr.targets"/>
 </Project>

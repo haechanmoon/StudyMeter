@@ -49,7 +49,7 @@ jobs:
           path: shots
           retention-days: 2
       - name: Signed replacement and rollback
-        if: always() && matrix.arch == 'x64'
+        if: always()
         run: pwsh -NoProfile -File Windows/UpdateSmoke/Run.ps1
 
   browsers:
