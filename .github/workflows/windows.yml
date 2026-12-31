@@ -51,3 +51,23 @@ jobs:
       - name: Signed replacement and rollback
         if: always() && matrix.arch == 'x64'
         run: pwsh -NoProfile -File Windows/UpdateSmoke/Run.ps1
+
+  browsers:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Chrome foreground tab changes
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dotnet run --project Windows/ProbeSmoke -c Release -- chrome
+      - name: Edge foreground tab changes
+        if: always()
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dotnet run --project Windows/ProbeSmoke -c Release -- msedge

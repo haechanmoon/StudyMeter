@@ -11,6 +11,7 @@ namespace StudyMeter;
 
 internal sealed partial class Desk
 {
+    bool chartExpanded;
     double HeadSize=>compact?14.5:16.5;
     FrameworkElement DurationView(int m,double size){
         var p=Row();
@@ -26,8 +27,18 @@ internal sealed partial class Desk
         var d=store.Day(day);bool live=day==StudyStore.Today,goal=day.DayOfWeek!=DayOfWeek.Sunday;
         var layout=new DockPanel();
         double height=ActualHeight>0?ActualHeight:746;
-        var graph=HourGraph(d,Math.Clamp(height*.216,104,177));
-        var low=Col(Place(Pair(Txt("시간대별 공부",HeadSize,true),Link("상세 보기  ›",()=>MinuteDetails(day),Muted)),0,0,0,6),Card(graph,compact?11:16));
+        var graph=HourGraph(d,Math.Clamp(height*.216,104,177)-(chartExpanded?20:0),chartExpanded);
+        var low=Col(Place(Pair(Txt(chartExpanded?"시간대별 활동":"시간대별 공부",HeadSize,true),
+            Link(chartExpanded?"접기  ⌃":"상세 보기  ›",()=>{chartExpanded=!chartExpanded;DrawMain();},Muted)),0,0,0,6),Card(graph,compact?11:16));
+        if(chartExpanded){
+            var legend=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
+            foreach(var (k,n) in new[]{(StudyKind.Study,d.Minutes),(StudyKind.Distract,d.Distract),(StudyKind.Unclear,d.Unclear),(StudyKind.Away,d.Away)}){
+                if(n==0) continue;
+                var swatch=Box(null,CategoryInk(k),4);swatch.Width=swatch.Height=8;
+                legend.Children.Add(Place(Row(swatch,Place(Txt(KindLabel(k)+" "+Duration(n),12,false,Muted),5)),0,3,13,3));
+            }
+            low.Children.Add(Pair(legend,Link("분 단위 보기",()=>MinuteDetails(day)),4));
+        }
         DockPanel.SetDock(low,Dock.Bottom);layout.Children.Add(low);
         var face=new Grid{Width=290,Height=290,Margin=new Thickness(0,0,0,9)};
         face.Children.Add(new Dial(d.Minutes,goal));
@@ -50,6 +61,7 @@ internal sealed partial class Desk
             center.Children.Add(Place(left,0,2,0,20));
             center.Children.Add(Center(Row(Sym("\uE7C1",13,Accent),Place(Txt("목표 8시간",13,true,Muted),6))));
         }
+        else center.Children.Add(Center(Txt("일요일은 자유롭게 공부해요",15,true,Muted)));
         face.Children.Add(center);
         var dial=new DockPanel();
         if(live){
@@ -62,11 +74,13 @@ internal sealed partial class Desk
         var cols=Split(Place(dial,0,8,0,8),Place(right,0,Math.Clamp((height-600)*.17,12,40),0,8),compact?12:24,.50);
         layout.Children.Add(cols);return layout;
     }
-    FrameworkElement HourGraph(DayStats d,double height=125)
+    FrameworkElement HourGraph(DayStats d,double height=125,bool expanded=false)
     {
+        var series=expanded?Enum.GetValues<StudyKind>().Select(k=>(Label:KindLabel(k),Color:CategoryInk(k),Minutes:d.Hourly(k))).ToArray():null;
         return new Plot(d.ExactHours,current:d.Day==StudyStore.Today?HourIndex:-1){
+            Series=series,
             Height=height,Cursor=Cursors.Hand,Select=h=>MinuteDetails(d.Day,h),
-            Hint=h=>$"{StudyStore.Clock(60*h)} – {StudyStore.Clock(60*(h+1)%1440)}   {Duration(d.Hours[h])}"
+            Hint=h=>$"{StudyStore.Clock(60*h)} – {StudyStore.Clock(60*(h+1)%1440)}   "+(series==null?Duration(d.Hours[h]):string.Join("\n",series.Select(line=>line.Label+" "+Duration(line.Minutes[h]))))
         };
     }
     FrameworkElement ActivityIcon(StudyActivity item)

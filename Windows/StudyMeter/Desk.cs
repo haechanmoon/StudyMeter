@@ -56,7 +56,7 @@ internal sealed partial class Desk : Window
                 cloud.Changed+=()=> Dispatcher.InvokeAsync(()=>{ if(!leaving){DrawSide();UpdateTray();} });
                 cloud.StudyStarted+=p=>Dispatcher.InvokeAsync(()=>Notify(p));
             }
-            store.Promoted+=p=>Dispatcher.InvokeAsync(()=>{if(!leaving && IsVisible)Celebrate(p);});
+            store.Promoted+=p=>Dispatcher.InvokeAsync(()=>{if(!leaving&&IsVisible&&IsActive&&welcome==null)Celebrate(p);});
         }
         Width=1060;Height=746;MinWidth=820;MinHeight=540;
         Title="StudyMeter";FontFamily=Face;WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -70,7 +70,7 @@ internal sealed partial class Desk : Window
         StateChanged+=(_,_)=>{shell.Margin=new(WindowState==WindowState.Maximized?8:0);};
         Closing+=(_,args)=>{if(!leaving&&!demo){args.Cancel=true;Hide();}};
         KeyDown+=(_,e)=>{
-            if(!Ready)return;
+            if(!Ready||welcome!=null)return;
             if(Keyboard.Modifiers==ModifierKeys.Control){
                 if(e.Key is >=Key.D1 and <=Key.D3)Navigate((int)e.Key-(int)Key.D1);
                 if(e.Key==Key.B){railHidden=!railHidden;Draw();}
@@ -167,7 +167,7 @@ internal sealed partial class Desk : Window
     void Draw()
     {
         if(leaving)return;
-        Background=Paper;
+        Background=shell.Background=Paper;
         shell.Children.Clear();shell.ColumnDefinitions.Clear();
         bool side=!railHidden&&welcome==null;
         shell.ColumnDefinitions.Add(new(){Width=new(side?Math.Clamp(ActualWidth*.21,188,223):0)});
@@ -179,6 +179,7 @@ internal sealed partial class Desk : Window
     {
         if(welcome is int step){
             var g=new Grid();g.Children.Add(Welcome(step));
+            if(step is 1 or 2){var skip=Link("건너뛰기",()=>{welcome=3;Draw();},Muted);skip.HorizontalAlignment=HorizontalAlignment.Right;skip.VerticalAlignment=VerticalAlignment.Top;g.Children.Add(Place(skip,0,36,22));}
             var controls=WindowButtons();controls.HorizontalAlignment=HorizontalAlignment.Right;controls.VerticalAlignment=VerticalAlignment.Top;
             var strip=Box(controls);strip.Height=34;strip.VerticalAlignment=VerticalAlignment.Top;
             DragSurface(strip);g.Children.Add(strip);mainSlot.Child=g;return;

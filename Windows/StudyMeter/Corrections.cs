@@ -177,7 +177,12 @@ internal sealed partial class Desk
             message.Text="";
             string Caption(StudyKind kind)=>$"{KindLabel(kind)}  {draft.Sites.Count(p=>p.Value==kind)}";
             selector.Child=Segment([Caption(StudyKind.Study),Caption(StudyKind.Distract),$"저장한 앱  {draft.Apps.Count}"],tab,i=>{
-                if(tab==i || !Add())return;
+                if(tab==i)return;
+                if(i==2 && !string.IsNullOrWhiteSpace(input.Text))
+                {
+                    message.Text="입력한 주소를 추가하거나 지운 다음 앱 목록을 열어 주세요.";
+                    return;
+                }
                 tab=i; Refresh();
             });
             bool app=tab==2;
@@ -194,7 +199,11 @@ internal sealed partial class Desk
                 var label=Txt(name,13.5); label.ToolTip=name;
                 var trash=IconBtn("\uE74D",name+" 삭제",()=>{
                     if(app)draft.ForgetApp(name);
-                    else draft.SetSite(name,null);
+                    else
+                    {
+                        draft.SetSite(name,null);
+                        if(StudyStore.Host(input.Text)==name)input.Clear();
+                    }
                     Refresh(false);
                 },13);
                 var right=Row(app?Place(Txt(KindLabel(entry.Value),12,true,Muted),0,0,8):null,trash);
@@ -249,10 +258,16 @@ internal sealed partial class Desk
             var bars=new UniformGrid{Columns=24,Rows=1};
             var matrix=Col();
             var hourRows=new Dictionary<int,FrameworkElement>();
+            var hourLabels=new Dictionary<int,TextBlock>();
             void Jump(int h)
             {
                 selected=h;
                 if(!hourRows.TryGetValue(h,out var row))return;
+                foreach(var (index,label) in hourLabels)
+                {
+                    label.Foreground=index==selected?Accent:Muted;
+                    label.FontWeight=index==selected?FontWeights.SemiBold:FontWeights.Normal;
+                }
                 viewport.UpdateLayout();
                 viewport.ScrollToVerticalOffset(row.TranslatePoint(new Point(),(UIElement)viewport.Content).Y);
                 if(Motion)Fade(row,.28);
@@ -274,7 +289,7 @@ internal sealed partial class Desk
                     stacks.Children.Add(bar);
                 }
                 var stack=Box(stacks,Quiet,3); stack.Height=102;
-                var tick=Center(Txt(h%3==0?label:"",11.5,active,active?Accent:Muted));
+                var tick=Center(Txt(h%3==0?label[..2]:"",11.5,false,Muted));
                 var barButton=Btn(Col(Place(stack,4,0,4),Place(tick,0,5)),()=>Jump(captured),
                     string.Join("\n",tip),null,129,0,true);
                 barButton.IsEnabled=byHour.Contains(h);
@@ -304,6 +319,7 @@ internal sealed partial class Desk
                 }
                 var hourLabel=Txt(label,12,active,active?Accent:Muted);hourLabel.Width=30;
                 var row=Place(Pair(hourLabel,cells,4,true),0,2,6,2);
+                hourLabels[h]=hourLabel;
                 hourRows[h]=row;
                 matrix.Children.Add(row);
             }
@@ -325,10 +341,13 @@ internal sealed partial class Desk
         Refresh();
         if(selected>=0)
         {
-            viewport.Loaded+=(_,_)=>{
+            void InitialScroll(object sender,RoutedEventArgs args)
+            {
+                viewport.Loaded-=InitialScroll;
                 int count=store.Slices(date).Select(s=>s.Position/60).Distinct().Count(h=>h<selected);
                 viewport.ScrollToVerticalOffset(25*count);
-            };
+            }
+            viewport.Loaded+=InitialScroll;
         }
         return container;
     }

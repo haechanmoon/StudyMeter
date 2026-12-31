@@ -40,9 +40,11 @@ internal sealed partial class Desk
         var active=r.Rooms.FirstOrDefault(item=>item.Id==(popup?menuRoom:prefs.Room))??(popup?null:r.Rooms.FirstOrDefault());
         var layout=new DockPanel();
         var top=Col();
-        if(!popup)top.Children.Add(Pair(Txt("스터디방",13,true,Muted),IconBtn("\uE710","스터디방 추가",()=>{
-            if(active==null)RoomForm(false);else if(active.AllowInvites||active.Owner==r.Me)Invite(active.Id);else RoomForm(true);
-        },13)));
+        if(!popup){
+            var add=IconBtn("\uE710","스터디방 추가",()=>{},14);
+            add.Click+=(_,_)=>Options(add,[("스터디방 만들기",()=>RoomForm(false)),("초대 코드로 참여",()=>RoomForm(true))]);
+            top.Children.Add(Pair(Txt("스터디방",13,true,Muted),add));
+        }
         if(r.Error!=null)top.Children.Add(Link("다시 연결",async()=>{try{if(cloud!=null)await cloud.RefreshAsync();}catch(RoomException ex){Popup("스터디방",Txt(ex.Message,14,false,Muted,true));}},WarningInk));
         if(!popup&&active==null){
             if(top.Children.Count>0)top.Children.RemoveAt(0);
@@ -130,6 +132,8 @@ internal sealed partial class Desk
     {
         var nickname=Entry(Roster.Name,20);var input=Entry("",join?12:24);
         if(join)input.CharacterCasing=CharacterCasing.Upper;
+        System.Windows.Automation.AutomationProperties.SetName(input,join?"초대 코드":"방 이름");
+        System.Windows.Automation.AutomationProperties.SetName(nickname,"내 닉네임");
         var subtitle=HelpText(join?"받은 코드를 입력하고 방을 확인해 주세요.":"함께 공부할 사람을 초대해 보세요.");
         var hint=Txt("",13,false,WarningInk,true);var preview=Box(null,Quiet,9,12);preview.Visibility=Visibility.Collapsed;
         RoomPreview? target=null;
@@ -165,7 +169,7 @@ internal sealed partial class Desk
             Place(Center(Txt(join?"스터디방 참여":"새 스터디방",22,true)),0,14,0,6),Center(subtitle),
             Place(Txt(join?"초대 코드":"방 이름",13,true),0,20,0,7),input,Place(preview,0,10),
             Place(Txt("내 닉네임",13,true),0,8,0,7),nickname,
-            Place(HelpText("닉네임, 공부 상태, 오늘과 이번 주 공부 시간, 티어를 공유해요. 앱과 사이트, 대화 제목은 공유하지 않아요."),0,12),
+            Place(HelpText("닉네임, 공부 상태, 오늘과 이번 주 공부 시간, 티어를 공유해요.\n앱과 사이트, 대화 제목은 공유하지 않아요."),0,12),
             hint,Place(Center(Row(Cmd("취소",host.Close,false),Place(area,8))),0,19));
     }
     void Manage(string id)=>RoomActions(id,false);
@@ -179,7 +183,7 @@ internal sealed partial class Desk
             if(!host.IsEnabled)return;
             host.IsEnabled=false;
             try{await action();hint.Text="";if(host.IsVisible)Refresh();}
-            catch(Exception e){hint.Text=ErrorText(e);}
+            catch(Exception e){if(host.IsVisible)Refresh();hint.Text=ErrorText(e);}
             finally{host.IsEnabled=true;}
         }
         void Refresh(){
@@ -216,6 +220,7 @@ internal sealed partial class Desk
                         _=Run(()=>cloud!.LeaveAsync(id));
                 },WarningInk));
             }
+            var feedback=Txt(hint.Text,13,false,WarningInk,true);hint=feedback;
             host.Content=Scroll(Box(Col(content,Place(hint,0,8),Place(Center(Cmd("닫기",host.Close,false)),0,12)),Paper,0,22));
         }
         Refresh();

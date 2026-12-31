@@ -49,10 +49,11 @@ internal sealed class Dial(int minutes, bool target) : FrameworkElement
 
 internal sealed class Plot(double[] data,bool weekly=false,bool pattern=false,int current=-1) : FrameworkElement
 {
+    public (string Label,Brush Color,int[] Minutes)[]? Series;
     public Action<int>? Select;
     public Func<int,string>? Hint;
     private int selected=-1;
-    private double pad => weekly?5:9;
+    private double pad => weekly?18:9;
     private double Cell=>Math.Max(1,(ActualWidth-pad*2)/data.Length);
     protected override void OnMouseMove(MouseEventArgs e){
         base.OnMouseMove(e);
@@ -84,7 +85,7 @@ internal sealed class Plot(double[] data,bool weekly=false,bool pattern=false,in
         foreach(double step in weekly?new[]{480d/bound}:new[]{.5,1}){
             double y=baseY-step*chartH;
             dc.DrawLine(dots,new(0,y),new(w,y));
-            if(weekly)Label("8시간",Muted,0,y-16,11);
+            if(weekly&&Cell>=40)Label("8h",Muted,0,y-7,10);
         }
         dc.DrawLine(new Pen(Stroke,1),new(0,baseY),new(w,baseY));
         for(int i=0;i<data.Length;i++){
@@ -95,10 +96,17 @@ internal sealed class Plot(double[] data,bool weekly=false,bool pattern=false,in
                 dc.DrawRectangle(Paint(0xf1f0ff,0x343448),null,new(x-bw/2,first,bw,chartH));
                 Label("지금",Accent,x,1,11.5);
             }
-            if(bh>0)dc.DrawRoundedRectangle(color,null,new(x-bw/2,baseY-bh,bw,bh),3,3);
+            if(Series!=null){
+                var top=baseY;
+                foreach(var line in Series){
+                    var part=chartH*line.Minutes[i]/60d;
+                    if(part<=0)continue;
+                    top-=part;dc.DrawRoundedRectangle(line.Color,null,new(x-bw/2,top,bw,part),1,1);
+                }
+            }else if(bh>0)dc.DrawRoundedRectangle(color,null,new(x-bw/2,baseY-bh,bw,bh),3,3);
             if(weekly){
                 Label("월화수목금토일"[i].ToString(),i==current?Accent:Muted,x,baseY+7,13);
-                if(bh>0&&Cell>=48)Label($"{(int)data[i]/60}h {(int)data[i]%60:00}",Ink,x,baseY-bh-16,11.5);
+                if(bh>0&&Cell>=48)Label($"{(int)data[i]/60}:{(int)data[i]%60:00}",Ink,x,baseY-bh-16,11.5);
             }else if(i%4==0)Label($"{(i+5)%24:00}시",Muted,x,baseY+8,11.5);
         }
         if(!weekly)Label("05시",Muted,w,baseY+8,11.5);

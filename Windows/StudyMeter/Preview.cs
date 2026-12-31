@@ -56,6 +56,30 @@ internal sealed partial class Desk
         Draw();Shot("empty");
         for(int i=0;i<4;i++){welcome=i;Draw();Shot($"intro-{i+1}");}
         welcome=null;
+        void Click(string name){
+            UpdateLayout();
+            Button? Find(DependencyObject d){
+                if(d is Button b&&System.Windows.Automation.AutomationProperties.GetName(b)==name)return b;
+                for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){
+                    var hit=Find(VisualTreeHelper.GetChild(d,i));
+                    if(hit!=null)return hit;
+                }
+                return null;
+            }
+            var target=Find(shell)??throw new Exception("Missing UI "+name);
+            Require(target.IsEnabled,"Inactive control "+name);
+            target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        prefs.Onboarded=false;welcome=0;Draw();
+        Click("시작하기");Click("다음");Click("다음");Click("측정 시작");
+        Require(Ready&&prefs.Running&&welcome==null,"setup");
+        Click("측정 정지");Require(!prefs.Running,"pause");
+        Click("주간 통계");Click("이전");Click("이번 주");
+        Require(week==StudyStore.Monday(today)&&page==2,"weekly rewind");
+        Click("일별 기록");Click("이전");Click("다음");Require(day==today&&page==1,"daily rewind");Navigate(0);
+        Click("상세 보기  ›");Require(chartExpanded,"expand plot");Click("접기  ⌃");
+        Require(!chartExpanded&&day==today,"return");
+        mainSlot.BeginAnimation(UIElement.OpacityProperty,null);
         var sessions=new StudySample[]{new("ChatGPT",ChatTitle:"트랜잭션 격리 수준"),new("Google Chrome","codetree.ai"),
             new("Windows Terminal"),new("Google Chrome","uricpa.com"),new("Google Chrome","github.com"),
             new("ChatGPT", ChatTitle:"재고 캐시 업데이트")};
@@ -96,6 +120,7 @@ internal sealed partial class Desk
                 }
             }
             page=0;
+            chartExpanded=true;Draw();Shot(theme+"-expanded");chartExpanded=false;
             foreach(var r in fixture.Rooms){
                 SelectRoom(r.Id,true);SelectRoom(r.Id,false);
                 Require(menuRoom==r.Id&&prefs.Room==r.Id,"room selection");
@@ -106,9 +131,9 @@ internal sealed partial class Desk
             Shot(theme+"-tier",Box(TierView(),Paper,0,20),448);
             Shot(theme+"-settings",SettingsView(this),470);
             Shot(theme+"-alerts",RoomPreferencesView(this),436);
-            Shot(theme+"-rules",SitesView(this),464);
-            Shot(theme+"-minutes",MinuteView(day),556);
-            Shot(theme+"-edit",EditView(this,day,stats.Activities.First(a=>!a.IsChat)),424);
+            Shot(theme+"-rules",Box(SitesView(this),Paper,0,22),524);
+            Shot(theme+"-minutes",Box(MinuteView(day),Paper,0,22),766);
+            Shot(theme+"-edit",Box(EditView(this,day,stats.Activities.First(a=>!a.IsChat)),Paper,0,22),424);
             Shot(theme+"-create",Box(RoomFormView(this,false),Paper,0,24),408);
             Shot(theme+"-join",Box(RoomFormView(this,true),Paper,0,24),408);
         }

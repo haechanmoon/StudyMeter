@@ -58,8 +58,12 @@ internal sealed partial class Desk
     FrameworkElement Profile()
     {
         var t=store.Tier;
-        return Btn(Pair(Crest(t,31),Col(Txt(t.Name,13.5,true),Place(Meter(t.Progress),0,5)),8,true),
-            ()=>Popup("내 티어",TierView(),448),t.Goal,null,43,3,true);
+        var name=string.IsNullOrWhiteSpace(Roster.Name)?"나":Roster.Name;
+        var profile=Pair(Crest(t,railHidden?30:36),Col(railHidden?null:Txt(name,14,true),
+            Place(Txt(store.Complete?t.Name:"기록 확인 필요",12.5,true,Muted),0,2),
+            store.Complete?Place(Meter(t.Progress,null,3),0,5):null),8,true);
+        if(railHidden)profile.Width=132;
+        return Btn(profile,()=>Popup("내 티어",TierView(),448),t.Goal,null,railHidden?40:60,3,true);
     }
     FrameworkElement TierView()
     {
