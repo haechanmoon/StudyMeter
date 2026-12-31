@@ -49,6 +49,12 @@ function Assert-StudyMeterInstall {
     Assert-ShortcutTarget $start
     if ((Get-FileHash -LiteralPath $sample).Hash -ne $baseline) { throw 'The synthetic history changed.' }
 }
+function Assert-StudyMeterRemoved {
+    foreach ($path in $exe,$registered,$start,$desktop,$remove) {
+        if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
+    }
+    if ((Get-FileHash -LiteralPath $sample).Hash -ne $baseline) { throw 'Uninstall changed history.' }
+}
 
 $expected = (Get-FileHash -LiteralPath $AppPath).Hash
 $null = New-Item -ItemType Directory -Path $history -Force
@@ -56,7 +62,13 @@ $sample = Join-Path $history '2000-01-01.json'
 Set-Content -LiteralPath $sample -Value '{"Rows":[]}' -Encoding utf8NoBOM
 $baseline = (Get-FileHash -LiteralPath $sample).Hash
 $fixture = [IO.Directory]::CreateTempSubdirectory('StudyMeter-prior-').FullName
+$loginName = 'StudyMeter.Windows'
+$owned = '"{0}" --background' -f $exe
+$portable = '"{0}\StudyMeter-Windows-{1}.exe" --background' -f $fixture,$Arch
+$login = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+$testEntry = $false
 try {
+    if ($login.GetValueNames() -contains $loginName) { throw 'Refusing to touch an existing login entry.' }
     # A native apphost with an older version resource replaces the installed
     # payload only in the fixture. No app, account or sensor process is started.
     $project = Join-Path $PSScriptRoot '..\UpdateSmoke\UpdateSmoke.csproj'
@@ -72,20 +84,26 @@ try {
 
     Invoke-StudyMeterWizard $Installer
     Assert-StudyMeterInstall
+    if ($login.GetValueNames() -contains $loginName) { throw 'Setup enabled startup without consent.' }
     if (Test-Path -LiteralPath $desktop) { throw 'The desktop shortcut should be opt-in.' }
     Write-Host 'PASS fresh per-user install with existing profile and verified Start shortcut'
 
+    # Simulate the app's opt-in setting. Upgrade and blocked uninstall must keep it.
+    $login.SetValue($loginName,$owned,[Microsoft.Win32.RegistryValueKind]::String)
+    $testEntry = $true
     Copy-Item -LiteralPath (Join-Path $prior 'StudyMeter.exe') -Destination $exe -Force
     if ((Get-FileHash -LiteralPath $exe).Hash -eq $expected) { throw 'Earlier app fixture missing.' }
     Invoke-StudyMeterWizard $Installer -Options @('/TASKS=desktopicon')
     Assert-StudyMeterInstall
     Assert-ShortcutTarget $desktop
+    if ($login.GetValue($loginName) -cne $owned) { throw 'Upgrade changed login preference.' }
     Write-Host 'PASS upgrade from prior apphost, optional desktop shortcut and exact payload'
 
     $running = [Threading.Mutex]::new($false,'Local\StudyMeter.Windows.2')
     try {
         Invoke-StudyMeterWizard $remove -Blocked
         Assert-StudyMeterInstall
+        if ($login.GetValue($loginName) -cne $owned) { throw 'Blocked removal changed login preference.' }
     } finally { $running.Dispose() }
     Write-Host 'PASS running-app guard for both setup and uninstall'
 
@@ -100,12 +118,25 @@ try {
     Write-Host 'PASS refuses downgrade'
 
     Invoke-StudyMeterWizard $remove
-    foreach ($path in $exe,$registered,$start,$desktop,$remove) {
-        if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
-    }
-    if ((Get-FileHash -LiteralPath $sample).Hash -ne $baseline) { throw 'Uninstall changed history.' }
-    Write-Host 'PASS uninstall removes app, shortcuts and Settings entry but retains history'
+    Assert-StudyMeterRemoved
+    if ($login.GetValueNames() -contains $loginName) { throw 'Owned login entry survived uninstall.' }
+    Write-Host 'PASS uninstall removes app, shortcuts, Settings and owned login entry but retains history'
+
+    # A second install/uninstall must not claim a different executable's command.
+    $login.SetValue($loginName,$portable,[Microsoft.Win32.RegistryValueKind]::String)
+    Invoke-StudyMeterWizard $Installer
+    Assert-StudyMeterInstall
+    if ($login.GetValue($loginName) -cne $portable) { throw 'Setup claimed a portable login entry.' }
+    Invoke-StudyMeterWizard $remove
+    Assert-StudyMeterRemoved
+    if ($login.GetValue($loginName) -cne $portable) { throw 'Removal changed a portable login entry.' }
+    Write-Host 'PASS reinstall and uninstall preserve an unrelated login command'
 } finally {
+    try {
+        if ($testEntry -and $login.GetValue($loginName) -cin @($owned,$portable)) {
+            $login.DeleteValue($loginName,$false)
+        }
+    } finally { $login.Dispose() }
     Remove-Item -LiteralPath $fixture -Recurse -Force
     # Only our test file is removed. Non-empty folders are never deleted.
     Remove-Item -LiteralPath $sample -Force

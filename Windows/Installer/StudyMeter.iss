@@ -69,6 +69,24 @@ Name: "{userdesktop}\StudyMeter"; Filename: "{app}\{#ExeName}"; WorkingDir: "{ap
 Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Description: "StudyMeter 열기"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Mirrors Settings.LoginCommand. The current user's Run key is shared
+// across registry views. A portable copy may own the same value name.
+const
+  LoginKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  LoginValue = 'StudyMeter.Windows';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Existing, Expected: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  Expected := '"' + ExpandConstant('{app}\{#ExeName}') + '" --background';
+  if RegQueryStringValue(HKCU, LoginKey, LoginValue, Existing) then
+    if CompareText(Existing, Expected) = 0 then
+      if not RegDeleteValue(HKCU, LoginKey, LoginValue) then
+        Log('Could not remove the StudyMeter login entry.');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Existing, Incoming: Int64;

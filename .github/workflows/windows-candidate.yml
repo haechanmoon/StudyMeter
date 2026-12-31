@@ -17,9 +17,11 @@ jobs:
           - runner: windows-2025
             arch: x64
             digest: 7e262984823414032c6d65fea3a4fb4eb4e48cbc8623d7ac78a0c00e8f09b247
+            previousSetup: 97ba4289120eccda10daaf938a7c1fc031248d8f6f9af9856fea27ad6082e3a5
           - runner: windows-11-arm
             arch: arm64
             digest: 9710b9d1c9f5a69c640b51877dca0d4afb56937799f9d65c352301fcadbd2c2e
+            previousSetup: 0aab8a293609c5d42fba328849c526b4556cb7836b35c6c3b38827e777bef2e2
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -71,7 +73,16 @@ jobs:
           if (!$meta.draft -or !$meta.prerelease -or $meta.tag_name -ne $env:TAG) { throw 'No matching draft' }
           $name = "StudyMeter-Setup-$env:ARCH.exe"
           $hash = (Get-FileHash ".\installer\$name").Hash.ToLowerInvariant()
-          $upload = "https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID/assets?name=$name"
-          $entry = gh api --method POST $upload -H 'Content-Type: application/octet-stream' --input ".\installer\$name" | ConvertFrom-Json
+          $prior = @($meta.assets | Where-Object { $_.name -eq $name })
+          if ($prior.Count -ne 1 -or $prior[0].digest -ne 'sha256:${{ matrix.previousSetup }}') { throw 'Unexpected earlier setup' }
+          $upload = "https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID/assets?name=verified-$name"
+          $next = gh api --method POST $upload -H 'Content-Type: application/octet-stream' --input ".\installer\$name" | ConvertFrom-Json
+          if ($next.digest -ne "sha256:$hash") { throw 'Draft upload mismatch' }
+          $stillDraft = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID" | ConvertFrom-Json
+          if (!$stillDraft.draft -or $stillDraft.tag_name -ne $env:TAG) { throw 'Draft changed' }
+          $assets = "repos/$env:GITHUB_REPOSITORY/releases/assets"
+          gh api -X PATCH "$assets/$($prior[0].id)" -f name="prior-$name" --silent
+          if ($LASTEXITCODE -ne 0) { throw 'Could not preserve earlier setup' }
+          $entry = gh api -X PATCH "$assets/$($next.id)" -f name="$name" | ConvertFrom-Json
           if ($entry.digest -ne "sha256:$hash") { throw 'Draft setup digest mismatch' }
           Write-Host "PASS $name SHA-256 $hash"

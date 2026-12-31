@@ -43,6 +43,7 @@ public static class StudyChecks
             Signals(Path.Combine(root,"signals"));
             RuleEditing(Path.Combine(root,"rules"));
             Timing(Path.Combine(root,"timing"));
+            LectureAndHandwriting(Path.Combine(root,"lecture"));
             Conversations(Path.Combine(root,"titles"));
             ForegroundTitles(Path.Combine(root,"foreground-titles"));
             RetryTitles(Path.Combine(root,"title-retry"));
@@ -155,6 +156,35 @@ public static class StudyChecks
         using var reopened = new StudyStore(path);
         Verify(reopened.SiteKind("api.example")==StudyKind.Study && reopened.SiteKind("active.example")==StudyKind.Unclear,"rules saved");
         Verify(reopened.SiteKind("github.com")==StudyKind.Study && reopened.Apps.Count==0,"built-ins restored");
+    }
+
+    // Model one hour of idle lecture playback across the 05:00 boundary,
+    // then handwriting, a missed presence check, an empty seat and a lock.
+    // These are simulated timestamps, not a hardware camera or sleep test.
+    private static void LectureAndHandwriting(string path)
+    {
+        DateTimeOffset start = At(Monday,1410);
+        var next = Monday.AddDays(1);
+        using (var store = new StudyStore(path))
+        {
+            var lecture = new StudySample("Google Chrome","class.uricpa.com",Video:true);
+            var note = new StudySample("Goodnotes", CameraEnabled:true, Present:true);
+            for (int sec=0; sec<3600; sec+=2)
+                store.Tick(lecture with { IdleSeconds=sec },start.AddSeconds(sec),sec*1000);
+            for (int sec=3600; sec<4200; sec+=2)
+                store.Tick(note with { IdleSeconds=sec },start.AddSeconds(sec),sec*1000);
+            for (int sec=4200; sec<4320; sec+=2)
+                store.Tick(lecture with { CameraEnabled=true, Present=sec<4260 ? null : false, IdleSeconds=sec },
+                    start.AddSeconds(sec),sec*1000);
+            store.Tick(null,start.AddSeconds(4320),4320000);
+            store.Tick(note,start.AddSeconds(4920),4920000);
+            store.Tick(null,start.AddSeconds(4930),4930000);
+        }
+        using var restored = new StudyStore(path);
+        Verify(restored.Complete && restored.Day(Monday).StudyMs==1800000, "first half before 05:00");
+        Verify(restored.Day(next).StudyMs==2410000, "lecture, writing and ten seconds after lock");
+        Verify(restored.Day(next).Away==2, "camera on, unattended lecture is not study");
+        Verify(restored.Day(next).Minutes==40 && restored.Day(next).Distract==0, "unmonitored interval excluded");
     }
 
     private static void Timing(string path)
