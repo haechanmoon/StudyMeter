@@ -430,7 +430,7 @@ public static class StudyChecks
             Verify(store.WeekMinutes(Monday)==null,"incomplete week withheld");
             Verify(!store.Complete && store.Error!=null,"corrupt data warning");
             for (int day=0;day<4;day++)
-                Verify(store.Day(Monday.AddDays(day)).Unreadable,"invalid dates isolated");
+                Verify(store.Day(Monday.AddDays(day)).Unreadable && store.DayTotal(Monday.AddDays(day))==(0L,true),"invalid dates isolated");
             Capture(store,Monday,600,8000,Code);
             Verify(File.ReadAllText(file)==corrupt,"original bytes preserved");
             Capture(store,Monday.AddDays(4),600,8000,Code);
@@ -503,6 +503,7 @@ public static class StudyChecks
                     Verify(items.Where(r=>r.Kind==k).Sum(r=>r.Ms)==slots.Count(v=>v==k)*15_000,"mixed duration by category");
                 Verify(items.Sum(r=>r.Ms)==ms && items.All(r=>r.Ms+r.OffsetMs<=60_000),"preserve gaps and minute boundaries");
                 Verify(store.Day(Monday).StudyMs==slots.Count(k=>k==StudyKind.Study)*15_000L,"day total tracks edits");
+                Verify(store.DayTotal(Monday)==(store.Day(Monday).StudyMs,false),"calendar tracks edits");
                 Verify(store.WeekMinutes(Monday)==slots.Count(k=>k==StudyKind.Study)/4,"room total tracks edits");
             }
         }

@@ -23,7 +23,13 @@ internal sealed class Dial(double minutes, bool target) : FrameworkElement
             var theta = 2 * Math.PI * fraction;
             return new(c.X + Math.Sin(theta) * radius, c.Y - Math.Cos(theta) * radius);
         }
-        void Arc(double a, double b, Brush tint, double width)
+        static Pen StrokePen(Brush tint, double width)
+        {
+            var pen = new Pen(tint, width);
+            pen.Freeze();
+            return pen;
+        }
+        void Arc(double a, double b, Pen pen)
         {
             if (b <= a) return;
             var geo = new StreamGeometry();
@@ -32,20 +38,23 @@ internal sealed class Dial(double minutes, bool target) : FrameworkElement
                 ctx.BeginFigure(At(a, r), false, false);
                 ctx.ArcTo(At(b, r), new(r, r), 0, false, SweepDirection.Clockwise, true, false);
             }
-            geo.Freeze(); dc.DrawGeometry(null, new Pen(tint, width), geo);
+            geo.Freeze(); dc.DrawGeometry(null, pen, geo);
         }
         var progress = Math.Min(1, minutes / 480d);
-        var dim = Paint(0xededf2, 0x3a3b42);
+        var dim = StrokePen(Paint(0xededf2, 0x3a3b42), 9);
+        var filled = StrokePen(Accent, 9);
         for (int i = 0; i < 8; i++)
         {
             double a = i / 8d + .002, b = (i + 1) / 8d - .002;
-            Arc(a, b, dim, 9);
-            Arc(a, Math.Min(b, progress), Accent, 9);
+            Arc(a, b, dim);
+            Arc(a, Math.Min(b, progress), filled);
         }
+        var major = StrokePen(Muted, 1.05);
+        var minor = StrokePen(Stroke, 0.85);
         for (int i = 0; i < 48; i++)
         {
             bool big = i % 6 == 0; var f = i / 48d;
-            dc.DrawLine(new Pen(big ? Muted : Stroke, big ? 1.05 : 0.85), At(f, r - 12), At(f, r - (big ? 19 : 15)));
+            dc.DrawLine(big ? major : minor, At(f, r - 12), At(f, r - (big ? 19 : 15)));
         }
         if (progress > 0)
         {
@@ -58,6 +67,8 @@ internal sealed class Dial(double minutes, bool target) : FrameworkElement
 
 internal sealed class Plot(double[] data, bool weekly = false, bool pattern = false, int current = -1) : FrameworkElement
 {
+    static readonly Typeface Regular = new(Face, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    static readonly Typeface SemiBold = new(Face, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     public (string Label, Brush Color, double[] Minutes)[]? Series;
     public Action<int>? Select;
     public Func<int, string>? Hint;
@@ -137,11 +148,10 @@ internal sealed class Plot(double[] data, bool weekly = false, bool pattern = fa
         if (chartH <= 0) return;
         double max = data.Max();
         var bound = weekly ? Math.Max(540, max * 1.08) : pattern ? Math.Max(1, max) : 60;
+        var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         void Label(string text, Brush brush, double x, double y, double size = 12, bool strong = false)
         {
-            var ft = new FormattedText(text, Korean, FlowDirection.LeftToRight, new Typeface(Face, FontStyles.Normal,
-                strong ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, brush,
-                VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            var ft = new FormattedText(text, Korean, FlowDirection.LeftToRight, strong ? SemiBold : Regular, size, brush, pixelsPerDip);
             dc.DrawText(ft, new Point(Math.Clamp(x - ft.Width / 2, 0, Math.Max(0, w - ft.Width)), y));
         }
 

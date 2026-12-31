@@ -189,20 +189,49 @@ internal sealed partial class Desk
         CheckProfileMotion(motionFolder);
         CheckRoomMotion(motionFolder);
         var costs = new List<double>();
+        List<double>[] pages = [[], [], []];
         for (int i = 0; i < 100; i++)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             railHidden = i % 2 == 0; page = i % 3; Draw(); UpdateLayout();
             costs.Add(clock.Elapsed.TotalMilliseconds);
+            pages[page].Add(costs[^1]);
             Require(shell.Children.Count == (railHidden ? 1 : 2), "sidebar switch");
         }
         costs.Sort();
+        string LayoutTiming(int index, string name)
+        {
+            var times = pages[index];
+            times.Sort();
+            return FormattableString.Invariant($"{name} ({times.Count} samples, ms): median {times[(times.Count-1)/2]:0.0}, p95 {times[(int)Math.Ceiling(times.Count*.95)-1]:0.0}, peak {times[^1]:0.0}");
+        }
+
+        page = 1; day = today; historyOffset = 0; railHidden = false; Draw(); UpdateLayout();
+        var calendar = heatCalendars[0]!;
+        var yesterday = calendar.Cells.Single(c => c.Date == today.AddDays(-1));
+        var current = calendar.Cells.Single(c => c.Date == today);
+        Require(current.Tile.IsTabStop && !yesterday.Tile.IsTabStop, "today selectable");
+        yesterday.Tile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
+        Require(day == yesterday.Date && heatSlot?.Child == calendar.Grid &&
+            !current.Tile.IsTabStop && yesterday.Tile.IsTabStop && yesterday.Mark.BorderThickness.Left == 1 &&
+            current.Mark.BorderThickness.Left == 0, "cached calendar follows selected day");
+        Require(System.Windows.Automation.AutomationProperties.GetName(yesterday.Tile) ==
+            FullDate(day) + "   " + Brief(store.Day(day).StudyMs), "calendar accessible label");
+        historyOffset = HeatColumns; DrawMain(); UpdateLayout();
+        Require(calendar.Grid.Parent == null && heatCalendars[0]!.Cells.All(c => c.Date < calendar.Key.First), "calendar rewind");
+        historyOffset = 0; Dark = !Dark; DrawMain(); UpdateLayout();
+        Require(heatCalendars[0]!.Key.Dark == Dark && heatCalendars[0]!.Cells.Single(c => c.Tile.IsTabStop).Date == day, "calendar theme");
+        Dark = !Dark; day = today; page = 0; DrawMain();
+        Require(heatSlot == null && heatCalendars.All(c => c?.Grid.Parent == null), "calendar detached");
         File.WriteAllLines(Path.Combine(destination, "checks.txt"), [
             "Onboarding: skip, back, persist progress, camera and OCR off, confirm, start and stop.",
             "Tier: 200ms hover, intermediate animation, reverse, leave, pin/unpin, reduced motion.",
             "Rooms: 100 rapid passes, member hover, room switching, 42 native icon frames, ranks, dates, navigation.",
             "Promotion, pinned tier after sync, scroll track and scroll offset tested.",
             FormattableString.Invariant($"Navigation and layout (100 samples, ms): median {costs[49]:0.0}, p95 {costs[94]:0.0}, peak {costs[^1]:0.0}"),
+            LayoutTiming(0, "Home"), LayoutTiming(1, "History"), LayoutTiming(2, "Weekly"),
+            "Calendar: navigation, reuse, label, selection, paging, theme and detach passed.",
             storageIssue ?? "Protected title storage passed."
         ]);
         Require(storageIssue == null, storageIssue ?? "protected storage");

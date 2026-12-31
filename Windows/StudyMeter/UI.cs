@@ -15,11 +15,17 @@ internal static class UI
     public static bool Dark = IsDark();
     public static bool IsDark() => Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
     public static readonly FontFamily Face = new(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Pretendard, Segoe UI, Malgun Gothic");
+    static readonly FontFamily Symbols = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    // The UI thread only needs the app palette. Key by the resolved color so
+    // light and dark variants can safely share the same frozen brush cache.
+    static readonly Dictionary<uint, SolidColorBrush> Palette = [];
     public static SolidColorBrush Paint(uint a, uint b = 0)
     {
         var rgb = Dark && b != 0 ? b : a;
-        var brush = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        if (Palette.TryGetValue(rgb, out var brush)) return brush;
+        brush = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
         brush.Freeze();
+        if (Palette.Count < 128) Palette.Add(rgb, brush);
         return brush;
     }
     public static Brush Paper => Paint(0xffffff, 0x1c1d21);
@@ -67,7 +73,7 @@ internal static class UI
     }
     public static TextBlock Sym(string glyph, double size = 15, Brush? color = null)
     {
-        var s = Txt(glyph, size, false, color); s.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var s = Txt(glyph, size, false, color); s.FontFamily = Symbols;
         s.TextAlignment = TextAlignment.Center; s.Width = size + 3;
         return s;
     }
@@ -324,10 +330,21 @@ internal static class UI
         if (label.Length > 0) AutomationProperties.SetName(c, label);
         c.Click += (_, _) => changed(c.IsChecked == true); return c;
     }
+    // Keep one full-resolution source per grade. Each view owns its Image.
+    static readonly BitmapImage?[] CrestSources = new BitmapImage?[StudyTier.Names.Length];
     public static FrameworkElement Crest(StudyTier tier, double w)
     {
-        var url = new Uri($"pack://application:,,,/Assets/TierCrests/{tier.Grade.ToLowerInvariant()}.png");
-        return new Image { Source = new BitmapImage(url), Width = w, Height = w, Stretch = Stretch.Uniform };
+        if (CrestSources[tier.Index] is not { } source)
+        {
+            source = new BitmapImage();
+            source.BeginInit();
+            source.CacheOption = BitmapCacheOption.OnLoad;
+            source.UriSource = new Uri($"pack://application:,,,/Assets/TierCrests/{tier.Grade.ToLowerInvariant()}.png");
+            source.EndInit();
+            source.Freeze();
+            CrestSources[tier.Index] = source;
+        }
+        return new Image { Source = source, Width = w, Height = w, Stretch = Stretch.Uniform };
     }
     public static string ErrorText(Exception ex) => ex switch
     {

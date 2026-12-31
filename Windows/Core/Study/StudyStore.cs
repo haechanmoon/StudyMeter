@@ -375,6 +375,12 @@ public sealed partial class StudyStore : IDisposable
         return count;
     }
 
+    // A calendar tile only needs the aggregate maintained on load, tick and edit.
+    public (long StudyMs, bool Unreadable) DayTotal(DateOnly day) =>
+        history.TryGetValue(day, out var log)
+            ? (log.StudyMs, false)
+            : (0, unavailable || unreadable.Contains(day));
+
     public DayStats Day(DateOnly day)
     {
         if (!history.TryGetValue(day,out var log))

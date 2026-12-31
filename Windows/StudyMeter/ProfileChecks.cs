@@ -57,6 +57,15 @@ internal sealed partial class Desk
             Grid.SetColumn(anchor, 1);
             shell.Children.Add(anchor);
             void Click() => anchor.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            UIElement Prepare()
+            {
+                Hover(anchor, true);
+                // Run queued hover work without sleeping across the reveal deadline.
+                Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                Verify(!popup.IsOpen && popup.Child is { IsMeasureValid: true, IsArrangeValid: true },
+                    "card laid out before reveal");
+                return popup.Child!;
+            }
             bool Between() => popup.IsOpen && popup.Child is { Opacity: > 0 and < 1, RenderTransform.Value.IsIdentity: true };
             bool Settled() => popup.IsOpen && popup.Child is { Opacity: 1, RenderTransform.Value.IsIdentity: true };
             try
@@ -67,7 +76,7 @@ internal sealed partial class Desk
                 Verify(!popup.IsOpen, "hover must not flash open");
                 Hover(anchor, false);
                 Wait(235);
-                Verify(!popup.IsOpen, "cancelled hover");
+                Verify(!popup.IsOpen && popup.Child == null, "cancelled hover");
                 if (animate)
                 {
                     // Collect actual WPF presentation values, not a theoretical
@@ -93,15 +102,18 @@ internal sealed partial class Desk
                     }
                     File.WriteAllLines(Path.Combine(motionFolder, "tier.csv"), observations);
                 }
-                Hover(anchor, true);
+                Prepare();
+                Hover(anchor, false);
+                Verify(!popup.IsOpen && popup.Child == null, "cancelled preparation released");
+                var panel = Prepare();
                 WaitFor(() => popup.IsOpen, "hover shows panel");
+                Verify(ReferenceEquals(panel, popup.Child), "reuse prepared card");
                 if (animate)
                 {
                     WaitFor(Between, "opening midpoint");
                     WaitFor(Settled, "opening endpoint");
                 }
-                else Verify(popup.Child.Opacity == 1 && !popup.Child.HasAnimatedProperties, "reduced motion");
-                var panel = popup.Child;
+                else Verify(panel.Opacity == 1 && !panel.HasAnimatedProperties, "reduced motion");
                 Hover(anchor, false);
                 Hover(panel, true);
                 Wait(190);
@@ -124,6 +136,17 @@ internal sealed partial class Desk
                 Verify(popup.IsOpen && pinned(), "pinned survives mouse exit");
                 Click();
                 Verify(!popup.IsOpen && !pinned(), "click unpin");
+                var original = fixture;
+                try
+                {
+                    var stale = Prepare();
+                    fixture = Roster with { Name = ProfileName + "2" };
+                    Click();
+                    Verify(popup.IsOpen && pinned() && popup.Child != null && !ReferenceEquals(stale, popup.Child),
+                        "click during hover uses updated profile");
+                    Click();
+                }
+                finally { fixture = original; }
             }
             finally
             {

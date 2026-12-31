@@ -266,19 +266,29 @@ internal sealed partial class Desk
     int HeatColumns => Math.Clamp((int)((HeatWidth - 22) / HeatPitch), 18, 53);
     void ShowHeatDate() => historyOffset = Math.Max(0, (StudyStore.Monday(StudyStore.Today).DayNumber - StudyStore.Monday(day).DayNumber) / 7 - HeatColumns + 1);
 
-    FrameworkElement History()
+    // Keep only the two most recent layouts (sidebar open / closed).
+    // Each date remains a real, labelled button with normal keyboard navigation.
+    readonly record struct HeatKey(DateOnly First, DateOnly Today, int Columns, bool Compact, bool Dark);
+    sealed class HeatCell(DateOnly date, Button button, Border mark)
     {
-        var layout = new DockPanel { MaxWidth = 1012 };
-        int columns = HeatColumns;
-        var first = StudyStore.Monday(today).AddDays(-7 * (columns - 1 + historyOffset));
-        var matrix = new UniformGrid { Rows = 8, Columns = columns, Height = HeatPitch * 8 };
+        public readonly DateOnly Date = date;
+        public readonly Button Tile = button;
+        public readonly Border Mark = mark;
+        public (long StudyMs, bool Unreadable)? Value;
+    }
+    sealed record HeatCalendar(HeatKey Key, UniformGrid Grid, List<HeatCell> Cells);
+    readonly HeatCalendar?[] heatCalendars = new HeatCalendar?[2];
+    Border? heatSlot;
+
+    HeatCalendar BuildCalendar(HeatKey range)
+    {
+        var matrix = new UniformGrid { Rows = 8, Columns = range.Columns, Height = HeatPitch * 8 };
         double size = compact ? 15 : 22;
-        Brush[] shades = [Paint(0xededf2, 0x34353b), Paint(0xd9d9ff, 0x41415f), Paint(0xb4b3f7, 0x56568d),
-            Paint(0x908fe9, 0x7271bd), Paint(0x6a69da, 0x8786e6), Accent];
+        var cells = new List<HeatCell>(7 * range.Columns);
         for (int y = -1; y < 7; y++)
-            for (int x = 0; x < columns; x++)
+            for (int x = 0; x < range.Columns; x++)
             {
-                var key = first.AddDays(x * 7 + y);
+                var key = range.First.AddDays(x * 7 + y);
                 if (y < 0)
                 {
                     var month = key.AddDays(1);
@@ -286,14 +296,52 @@ internal sealed partial class Desk
                     text.TextTrimming = TextTrimming.None;
                     matrix.Children.Add(Center(text)); continue;
                 }
-                if (key > today || key < new DateOnly(2000, 1, 3)) { matrix.Children.Add(new Border()); continue; }
-                var value = store.Day(key);
-                var fill = value.Unreadable ? WarningInk : shades[value.StudyMs == 0 ? 0 : Math.Min(5, 1 + value.Minutes / 120)];
-                var mark = Box(null, fill, compact ? 3 : 5, 0, key == day ? Ink : null);
+                if (key > range.Today || key < new DateOnly(2000, 1, 3)) { matrix.Children.Add(new Border()); continue; }
+                var mark = Box(null, null, compact ? 3 : 5);
                 mark.Height = mark.Width = size;
-                var tile = Btn(mark, () => { day = key; DrawMain(); }, FullDate(key) + "   " + Brief(value.StudyMs), null, HeatPitch, 0);
-                tile.IsTabStop = key == day; matrix.Children.Add(tile);
+                var tile = Btn(mark, () => { day = key; DrawMain(); }, height: HeatPitch, pad: 0);
+                tile.IsTabStop = false;
+                cells.Add(new(key, tile, mark));
+                matrix.Children.Add(tile);
             }
+        return new(range, matrix, cells);
+    }
+
+    Border Calendar(HeatKey range, Brush[] shades)
+    {
+        int index = railHidden ? 1 : 0;
+        var calendar = heatCalendars[index];
+        if (calendar == null || calendar.Key != range)
+            calendar = heatCalendars[index] = BuildCalendar(range);
+        foreach (var cell in calendar.Cells)
+        {
+            var value = store.DayTotal(cell.Date);
+            if (cell.Value != value)
+            {
+                cell.Value = value;
+                var total = value.StudyMs;
+                cell.Mark.Background = value.Unreadable ? WarningInk : shades[total == 0 ? 0 : (int)Math.Min(5, 1 + total / 7_200_000)];
+                var label = FullDate(cell.Date) + "   " + Brief(total);
+                cell.Tile.ToolTip = label;
+                System.Windows.Automation.AutomationProperties.SetName(cell.Tile, label);
+            }
+            bool selected = cell.Date == day;
+            if (cell.Tile.IsTabStop == selected) continue;
+            cell.Tile.IsTabStop = selected;
+            cell.Mark.BorderThickness = new(selected ? 1 : 0);
+            cell.Mark.BorderBrush = selected ? Ink : Brushes.Transparent;
+        }
+        return heatSlot = new Border { Child = calendar.Grid };
+    }
+
+    FrameworkElement History()
+    {
+        var layout = new DockPanel { MaxWidth = 1012 };
+        int columns = HeatColumns;
+        var first = StudyStore.Monday(today).AddDays(-7 * (columns - 1 + historyOffset));
+        Brush[] shades = [Paint(0xededf2, 0x34353b), Paint(0xd9d9ff, 0x41415f), Paint(0xb4b3f7, 0x56568d),
+            Paint(0x908fe9, 0x7271bd), Paint(0x6a69da, 0x8786e6), Accent];
+        var matrix = Calendar(new(first, today, columns, compact, Dark), shades);
         var legend = Col();
         foreach (var label in new[] { "", "월", "", "수", "", "금", "", "일" })
         {

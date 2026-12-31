@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using static StudyMeter.UI;
 
 namespace StudyMeter;
@@ -79,6 +80,9 @@ internal sealed partial class Desk
     }
     string ProfileName => string.IsNullOrWhiteSpace(Roster.Name) ? "나" : Roster.Name;
 
+    readonly record struct TierDetails(StudyTier Tier, string Name, bool Complete, int Streak, bool Dark);
+    TierDetails ReadTierDetails() => new(store.Tier, ProfileName, store.Complete, store.Complete ? store.Streak(today) : 0, Dark);
+
     FrameworkElement Profile() => MakeProfile(Motion, null);
 
     Button MakeProfile(bool animate, Action<System.Windows.Controls.Primitives.Popup, Func<bool>>? inspect)
@@ -101,7 +105,8 @@ internal sealed partial class Desk
         anchor.Tag = popup;
         // Mouse intent should not wait for the background work queue (samples,
         // roster refreshes and idle layout). Keep the native hover priority.
-        var delay = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input);
+        var delay = new DispatcherTimer(DispatcherPriority.Input);
+        TierDetails preparedFor = default;
         bool pinned = false, hovering = false, closing = false;
         int transition = 0;
         inspect?.Invoke(popup, () => pinned);
@@ -143,16 +148,34 @@ internal sealed partial class Desk
             if (!show) fade.Completed += (_, _) => { if (run == transition && closing) ClosePanel(); };
             card.BeginAnimation(OpacityProperty, fade);
         }
+        FrameworkElement EnsureCard()
+        {
+            // A measurement or roster update may arrive during the hover delay.
+            var details = ReadTierDetails();
+            if (popup.Child is FrameworkElement ready && details == preparedFor) return ready;
+            var card = TierView(details, ClosePanel, () => { pinned = true; delay.Stop(); });
+            card.MouseEnter += (_, _) => Hover(true);
+            card.MouseLeave += (_, _) => Hover(false);
+            if (animate) card.Opacity = 0;
+            preparedFor = details;
+            popup.Child = card;
+            return card;
+        }
+        void PrepareCard()
+        {
+            if (!hovering || pinned || popup.IsOpen || !anchor.IsLoaded) return;
+            // Resolve templates and text layout during the existing hover delay.
+            // Keep the native popup closed and outside hit testing until show.
+            var card = EnsureCard();
+            card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            card.Arrange(new Rect(card.DesiredSize));
+        }
         void ShowPanel()
         {
             delay.Stop();
             if (!anchor.IsLoaded) return;
             if (popup.IsOpen) { if (closing) Transition(true); return; }
-            var card = TierView(ClosePanel, () => { pinned = true; delay.Stop(); });
-            card.MouseEnter += (_, _) => Hover(true);
-            card.MouseLeave += (_, _) => Hover(false);
-            if (animate) card.Opacity = 0;
-            popup.Child = card;
+            EnsureCard();
             Deactivated += OutsideWindow;
             PreviewKeyDown += Escape;
             PreviewMouseDown += OutsideClick;
@@ -165,9 +188,10 @@ internal sealed partial class Desk
             delay.Stop();
             if (pinned) return;
             if (inside && popup.IsOpen) { if (closing) Transition(true); return; }
-            if (!inside && !popup.IsOpen) return;
+            if (!inside && !popup.IsOpen) { popup.Child = null; return; }
             delay.Interval = TimeSpan.FromMilliseconds(inside ? 200 : 155);
             delay.Start();
+            if (inside) Dispatcher.InvokeAsync(PrepareCard, DispatcherPriority.Background);
         }
         delay.Tick += (_, _) =>
         {
@@ -189,9 +213,9 @@ internal sealed partial class Desk
         return anchor;
     }
 
-    FrameworkElement TierView(Action? dismiss = null, Action? pin = null)
+    FrameworkElement TierView() => TierView(ReadTierDetails(), null, null);
+    FrameworkElement TierView(TierDetails details, Action? dismiss, Action? pin)
     {
-        var tier = store.Tier;
         var card = Box(null, Paint(0xffffff, 0x2d2e32), 15, 13, Stroke);
         void ClosePanel() => dismiss?.Invoke();
         Button CloseButton() => Btn(Sym("\uE8BB", 11, Muted), ClosePanel, "닫기", null, 22, 3);
@@ -199,7 +223,7 @@ internal sealed partial class Desk
         {
             pin?.Invoke();
             card.Width = 247;
-            var back = Btn(Row(Sym("\uE76B", 12), Place(Txt("승격 기록", 14, true), 8)), Detail, "내 티어로 돌아가기", null, 27, 0);
+            var back = Btn(Row(Sym("\uE76B", 12), Place(Txt("승격 기록", 14, true), 8)), () => Detail(ReadTierDetails()), "내 티어로 돌아가기", null, 27, 0);
             back.HorizontalAlignment = HorizontalAlignment.Left;
             var list = Col(Pair(back, CloseButton()), Rule(10));
             if (store.Promotions.Count == 0)
@@ -213,16 +237,17 @@ internal sealed partial class Desk
             }
             card.Child = list;
         }
-        void Detail()
+        void Detail(TierDetails current)
         {
             card.Width = 212;
-            if (!store.Complete)
+            if (!current.Complete)
             {
                 card.Child = Pair(Txt("공부 기록을 모두 읽지 못했어요.", 13, false, Muted, true), CloseButton());
                 return;
             }
+            var tier = current.Tier;
             var title = Pair(Crest(tier, 42),
-                Col(Txt(ProfileName, 12, false, Muted), Place(Txt(tier.Name, 14, true), 0, 5)), 7, true);
+                Col(Txt(current.Name, 12, false, Muted), Place(Txt(tier.Name, 14, true), 0, 5)), 7, true);
             var open = CloseButton();
             open.VerticalAlignment = VerticalAlignment.Top;
             var goal = Col(Pair(Txt(tier.Goal, 12, true), Txt($"{tier.Percent}%", 12, false, Muted)),
@@ -230,11 +255,11 @@ internal sealed partial class Desk
             var points = Btn(goal, () => { ClosePanel(); Popup("점수와 승급", TierRules(), 448); }, "점수와 승급 기준", null, 36, 0, true);
             Button Line(string icon, string title, UIElement right, Action click) => Btn(
                 Pair(Row(Sym(icon, 14, Muted), Place(Txt(title, 13), 7)), right), click, title, null, 30, 0, true);
-            var streak = Line("\uE945", "연속 학습", Txt($"{store.Streak(today)}일", 13, true), () => { ClosePanel(); Navigate(1); });
+            var streak = Line("\uE945", "연속 학습", Txt($"{current.Streak}일", 13, true), () => { ClosePanel(); Navigate(1); });
             card.Child = Col(Pair(title, open, 2), Place(points, 0, 11), Place(Rule(0), 0, 13, 0, 6),
                 streak, Line("\uE734", "승격 기록", Sym("\uE76C", 11, Muted), History));
         }
-        Detail();
+        Detail(details);
         return card;
     }
 

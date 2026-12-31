@@ -223,6 +223,8 @@ internal sealed partial class Desk : Window
     }
     void DrawMain(bool keepHeader = false)
     {
+        // The retained calendar must never keep the previous page attached.
+        if (heatSlot != null) { heatSlot.Child = null; heatSlot = null; }
         if (welcome is int step)
         {
             mainSlot.Child = Welcome(step);
