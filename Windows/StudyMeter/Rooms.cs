@@ -108,7 +108,13 @@ internal sealed partial class Desk
                 var button = (Button)table.List.Children[i];
                 if (old.Person.State == peer.State && old.Person.TierUnits.HasValue == peer.TierUnits.HasValue)
                     Member(rows[i], popup, button);
-                else table.List.Children[i] = Member(rows[i], popup);
+                else
+                {
+                    // WPF needs the previous visual disconnected before insertion.
+                    var replacement = Member(rows[i], popup);
+                    table.List.Children.RemoveAt(i);
+                    table.List.Children.Insert(i, replacement);
+                }
             }
             previous.Tag = table with { Rows = rows };
             return previous;
