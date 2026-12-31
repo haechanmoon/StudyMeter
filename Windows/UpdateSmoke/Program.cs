@@ -90,11 +90,13 @@ internal static class Test
         {
             if (Mode == "rollback" && Version == new Version(2, 2, 0, 2))
             {
+                // Reproduce a startup failure after the old 5 s observation window.
+                await Task.Delay(5500);
                 File.WriteAllText(Path.Combine(DirectoryPath, "failed-start.txt"), "intentional launch failure");
                 return 9; // The worker must put the original executable back.
             }
             var stage = Path.Combine(DirectoryPath, ".StudyMeter-update-" + id);
-            for (int tick = 0; tick < 160 && Directory.Exists(stage); tick++) await Task.Delay(125);
+            for (int tick = 0; tick < 280 && Directory.Exists(stage); tick++) await Task.Delay(125);
             if (Directory.Exists(stage)) return 92;
             File.WriteAllText(result, Version.ToString());
             return 0;

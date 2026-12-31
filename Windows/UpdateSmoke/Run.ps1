@@ -39,7 +39,9 @@ try {
         Start-Sleep -Milliseconds 500
         $expected = if ($mode -eq 'success') { '2.2.0.2' } else { '2.2.0.1' }
         if (-not (Test-Path -LiteralPath $result) -or [IO.File]::ReadAllText($result) -ne $expected) {
-            throw "Expected a running $expected in $mode."
+            $started = Test-Path -LiteralPath (Join-Path $folder 'failed-start.txt')
+            $files = (Get-ChildItem -LiteralPath $folder -File -Recurse -Force).Name -join ', '
+            throw "Expected a running $expected in $mode. Failure marker: $started. Fixture files: $files"
         }
         $reference = if ($mode -eq 'success') { 'v2/StudyMeter.exe' } else { 'v1/StudyMeter.exe' }
         if ((Get-FileHash $target).Hash -ne (Get-FileHash (Join-Path $root $reference)).Hash) {

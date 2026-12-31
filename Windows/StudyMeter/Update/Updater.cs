@@ -13,6 +13,9 @@ public static class Updater
 {
     private const string Apply = "--apply-meter-update";
     private const string Clean = "--meter-updated";
+    // A self-contained executable may still be starting after five seconds,
+    // especially on a cold ARM64 host. Keep the backup past this window.
+    private const int StartupWindowMs = 15_000;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         Timeout = TimeSpan.FromSeconds(25),
@@ -163,7 +166,7 @@ public static class Updater
         {
             _ = Task.Run(async () =>
             {
-                await Task.Delay(TimeSpan.FromSeconds(12));
+                await Task.Delay(StartupWindowMs + 5_000);
                 Cleanup(Stage(Path.GetDirectoryName(Exe)!, previous));
             });
         }
@@ -206,13 +209,27 @@ public static class Updater
             File.Replace(next, target, backup);
             installed = true;
             using var updated = Launch(target, Clean, id);
-            if (!updated.WaitForExit(5000) || updated.ExitCode == 0) return;
+            if (!updated.WaitForExit(StartupWindowMs) || updated.ExitCode == 0) return;
         }
         catch (Exception) { /* Roll back or relaunch the unchanged executable. */ }
         if (installed)
         {
-            if (WindowsAsset.Measure(backup) != oldAsset) return;
-            File.Replace(backup, target, null);
+            // A terminated process may briefly retain an image/file lock.
+            // Retry only a sharing/lock violation, validating both files each time.
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (!LocalDirectory(dir) || WindowsAsset.Measure(backup) != oldAsset) return;
+                    release.VerifyFile(target, Arch);
+                    File.Replace(backup, target, null);
+                    break;
+                }
+                catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33 && attempt < 10)
+                {
+                    Thread.Sleep(150);
+                }
+            }
         }
         if (WindowsAsset.Measure(target) == oldAsset)
             Launch(target, Clean, id).Dispose();
