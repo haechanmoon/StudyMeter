@@ -42,8 +42,10 @@ internal sealed class OfflineFeed : HttpMessageHandler
         {
             using var key = RSA.Create(3072);
             Environment.SetEnvironmentVariable("SM_SMOKE_SPKI", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
-            expected = new("2.2.0.2", "win-v2.2.0-beta.2", WindowsAsset.Measure(payload),
-                WindowsAsset.Measure(payload));
+            var sample = WindowsAsset.Measure(payload);
+            var other = new WindowsAsset(1, Convert.ToHexString(SHA256.HashData([1])));
+            expected = new("2.2.0.2", "win-v2.2.0-beta.2", Test.Cpu == "x64" ? sample : other,
+                Test.Cpu == "arm64" ? sample : other);
             var manifest = JsonSerializer.SerializeToUtf8Bytes(expected);
             var signature = key.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
             var data = JsonSerializer.SerializeToUtf8Bytes(new { Manifest = manifest, Signature = signature });
