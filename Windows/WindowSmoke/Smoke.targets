@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'StudyMeter'">
+    <OutputType>Exe</OutputType>
+    <StartupObject>StudyMeter.Desk</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'StudyMeter'">
+    <Compile Include="$(MSBuildThisFileDirectory)Program.cs" Link="WindowSmoke.cs"/>
+  </ItemGroup>
+</Project>

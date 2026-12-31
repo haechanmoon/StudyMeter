@@ -1,0 +1,125 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace StudyMeter;
+
+// Compiled into a disposable test build only. All events stay inside this
+// process. Never move the system pointer, start a probe, or touch real history.
+internal sealed partial class Desk
+{
+    [STAThread]
+    static int Main()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var scratch = Directory.CreateTempSubdirectory("study-window-check-");
+        try
+        {
+            var w = new Desk(scratch.FullName, true) { ShowInTaskbar = false, ShowActivated = false };
+            w.Show();
+            w.ExerciseControls();
+            w.SaveExit();
+            w.Close();
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+        finally { scratch.Delete(true); app.Shutdown(); }
+    }
+
+    void ExerciseControls()
+    {
+        if (!demo || cloud != null || sensors != null || tray != null) throw new InvalidOperationException();
+        static void Expect(bool value, string reason)
+        {
+            if (!value) throw new InvalidOperationException(reason);
+        }
+        static IEnumerable<Button> Walk(DependencyObject v)
+        {
+            if (v is Button b) yield return b;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(v); i++)
+                foreach (var inner in Walk(VisualTreeHelper.GetChild(v, i))) yield return inner;
+        }
+        int hits = 0, actions = 0;
+        void Drain() => Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Button Target(string name, Window? panel = null)
+        {
+            panel ??= this;
+            panel.UpdateLayout();
+            var b = Walk(panel).FirstOrDefault(b => b.IsVisible && AutomationProperties.GetName(b) == name)
+                ?? throw new InvalidOperationException("Missing " + name);
+            b.BringIntoView(); Drain(); panel.UpdateLayout();
+            var point = b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), panel);
+            var hit = panel.InputHitTest(point) as DependencyObject;
+            Expect(b.IsEnabled && (hit == b || (hit is Visual && b.IsAncestorOf(hit))),
+                $"Center hit missed {name} ({point}) -> {hit?.GetType().Name}");
+            hits++;
+            return b;
+        }
+        void Invoke(string name, Window? panel = null)
+        {
+            var target = Target(name, panel);
+            var peer = UIElementAutomationPeer.CreatePeerForElement(target);
+            var provider = (IInvokeProvider?)peer?.GetPattern(PatternInterface.Invoke)
+                ?? throw new InvalidOperationException("Missing Invoke " + name);
+            provider.Invoke(); Drain();
+            actions++;
+        }
+        void DoubleClickTitle()
+        {
+            UpdateLayout();
+            var header = (FrameworkElement)((DockPanel)mainSlot.Child).Children[0];
+            var p = header.TranslatePoint(new Point(142, 24), this);
+            var hit = InputHitTest(p) as UIElement;
+            Expect(hit == header || (hit != null && header.IsAncestorOf(hit)), "no caption target");
+            // Simulate just WPF's second click. This checks routing and Zoom,
+            // not OS input dispatch, time between clicks or physical dragging.
+            var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Mouse.MouseDownEvent };
+            typeof(MouseButtonEventArgs).GetProperty(nameof(MouseButtonEventArgs.ClickCount))!.SetValue(e, 2);
+            hit!.RaiseEvent(e); Drain();
+        }
+        foreach (var mode in new[] { false, true })
+        {
+            UI.Dark = mode;
+            foreach (var size in new[] { (820,540), (1060,746) })
+            {
+                Width = size.Item1; Height = size.Item2;
+                Draw(); Drain();
+                foreach (var label in new[] { "내 티어", "설정", "스터디방 만들기", "초대 코드로 참여", "최소화", "트레이로 닫기" })
+                    Target(label);
+                Invoke("일별 기록"); Expect(page == 1, "history");
+                Invoke("주간 통계"); Expect(page == 2, "week");
+                Invoke("오늘"); Expect(page == 0, "today");
+                Invoke("접기 (Ctrl+B)"); Expect(railHidden, "collapse");
+                Target("내 티어");
+                Invoke("사이드바"); Expect(!railHidden, "reopen");
+                var anchor = Target("내 티어");
+                Invoke("내 티어"); Expect(anchor.Tag is Popup { IsOpen: true }, "profile pin");
+                Invoke("내 티어"); Expect(anchor.Tag is Popup { IsOpen: false }, "profile dismiss");
+                Console.WriteLine($"PASS {ActualWidth}x{ActualHeight} dark={mode} button hit targets, pages, sidebar and tier");
+            }
+        }
+        DoubleClickTitle(); Expect(WindowState == WindowState.Maximized, "double-click zoom");
+        DoubleClickTitle(); Expect(WindowState == WindowState.Normal, "double-click restore");
+        Invoke("창 크기"); Expect(WindowState == WindowState.Maximized, "zoom");
+        Invoke("창 크기"); Expect(WindowState == WindowState.Normal, "restore");
+        Invoke("트레이로 닫기"); Expect(!IsVisible, "hide");
+        OpenTray(); Drain();
+        Expect(trayPanel?.IsVisible == true, "tray opens");
+        Invoke("측정 시작", trayPanel); Expect(prefs.Running, "start");
+        Invoke("측정 정지", trayPanel); Expect(!prefs.Running, "stop");
+        Invoke("전체 기록", trayPanel);
+        Expect(IsVisible && trayPanel?.IsVisible == false && !prefs.Running, "restore main from tray");
+        Console.WriteLine($"PASS {hits} center hit tests, {actions} automation invocations, caption routed double-click, tray start/stop and restore");
+    }
+}
