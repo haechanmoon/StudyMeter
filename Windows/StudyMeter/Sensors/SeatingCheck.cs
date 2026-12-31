@@ -22,7 +22,7 @@ internal static class SeatingCheck
         var stages = new[]
         {
             ("정면을 바라봐 주세요", "얼굴이 보이도록 평소 공부하는 위치에 앉으세요.", 2),
-            ("고개를 숙여 필기해 주세요", "어깨와 몸은 보이되 얼굴이 카메라를 향하지 않도록 해 주세요.", 5),
+            ("상반신을 확인할게요", "양쪽 어깨와 상체가 화면 가운데 오도록 앉아 주세요. 얼굴이 보여도 괜찮아요.", 4),
             ("잠시 자리를 비워 주세요", "카메라에 아무도 보이지 않도록 옆으로 비켜 주세요.", 7)
         };
         int index = 0;
@@ -43,7 +43,7 @@ internal static class SeatingCheck
             if (index == stages.Length)
             {
                 heading.Text = "자리 확인 테스트를 마쳤어요";
-                hint.Text = "정면, 필기 중인 상반신, 빈자리까지 확인했어요.";
+                hint.Text = "정면, 상반신, 빈자리까지 확인했어요.";
                 label.Text = "닫기";
                 return;
             }
@@ -65,13 +65,16 @@ internal static class SeatingCheck
                     await Task.Delay(1000,token);
                 }
                 result.Text = "확인하고 있어요…";
-                var sample = await PresenceProbe.CheckAsync(null, () => !token.IsCancellationRequested, token);
+                var sample = await PresenceProbe.CheckAsync(null, () => !token.IsCancellationRequested, token,
+                    requireTorsoTest: index == 1);
                 token.ThrowIfCancellationRequested();
                 string expected = new[] { "face","torso","empty" }[index];
                 bool ok = sample.Source == expected;
                 File.AppendAllText(log, $"{expected} {sample.Source ?? "unavailable"} {(ok ? "PASS" : "RETRY")}\n");
                 result.Foreground = ok ? Grass : WarningInk;
-                result.Text = ok ? $"{index+1}단계 완료   {sample.Status}" : sample.Status + " 다시 시도해 주세요.";
+                result.Text = ok ? $"{index+1}단계 완료   {sample.Status}" :
+                    index == 1 && sample.Source == "empty" ? "상반신을 찾지 못했어요. 어깨가 보이도록 카메라 각도를 조절해 주세요." :
+                    sample.Status + " 다시 시도해 주세요.";
                 if (ok) index++;
                 Draw();
             }

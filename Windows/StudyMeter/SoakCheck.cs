@@ -38,13 +38,17 @@ internal sealed partial class Desk
         }
         catch (Exception) { return 2; }
 
+        Soak? run = null;
         try
         {
+            // Dedicated headless process only. Do not bind this exercise to a
+            // display adapter that can disappear when the panel switches off.
+            RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             var scratch = Directory.CreateTempSubdirectory("StudyMeter-soak-");
             try
             {
                 var desk = new Desk(scratch.FullName, true) { Content = null };
-                try { new Soak(desk, output, minutes, keepAwakeOnAc).Run(); }
+                try { run = new Soak(desk, output, minutes, keepAwakeOnAc); run.Run(); }
                 finally { desk.store.Dispose(); desk.Close(); }
             }
             finally { scratch.Delete(true); }
@@ -54,13 +58,15 @@ internal sealed partial class Desk
         catch (Exception error)
         {
             // No source records, stack traces or full paths in the result.
+            string reason = error is SoakFailure ? error.Message : error.GetType().Name;
             try
             {
-                string reason = error is SoakFailure ? error.Message : error.GetType().Name;
-                Verdict("FAIL",reason);
+                using var report = new FileStream(Path.Combine(output,"diagnostic.json"),FileMode.CreateNew,FileAccess.Write);
+                JsonSerializer.Serialize(report,new { reason, failedUtc=DateTimeOffset.UtcNow, timing=run?.Diagnostics() });
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception) { } // Preserve the original failure even if the diagnostics folder vanished.
+            try { Verdict("FAIL",reason); }
+            catch (Exception) { }
             return 1;
         }
 
@@ -148,6 +154,102 @@ internal sealed partial class Desk
         int gaps, suspends, clockChanges, rollover, midnight, reads, resumes;
         Exception? error;
 
+        // DispatcherTimer is scheduled *after* the previous callback returns.
+        // Keep callback work, queue delay and whole-process gaps separate.
+        readonly record struct Stamp(DateTimeOffset utc, long active, long mono, long gc);
+        Stamp Now() => new(DateTimeOffset.UtcNow, AwakeMs(), elapsed.ElapsedMilliseconds,
+            (long)GC.GetTotalPauseDuration().TotalMilliseconds);
+        readonly object beatLock = new();
+        Stamp lastBeat, lastTick;
+        int beats, replies;
+        long posted = -1, beatMax, queueMax, totalBeats, peakBeat, peakQueue;
+        volatile bool monitorError;
+        volatile string stage = "initializing";
+        string? failedAt;
+        readonly Dictionary<string,long> maxima = [];
+        readonly Dictionary<string,long> work = [];
+        readonly Queue<object> recent = [], gapLog = [];
+        long previousCost, peakInterval, peakGc;
+        int slowIntervals;
+
+        public object Diagnostics() => new
+        {
+            stage = failedAt ?? stage, targetMinutes = minutes, startedUtc = started,
+            activeMs = credited, excludedWallMs = skipped, gaps, suspends, clockChanges, slowIntervals,
+            samples = cadence.Count, draws = pages, reads, maxAwakeWorkMs = maxima, currentWorkMs = work,
+            maxTickIntervalMs = peakInterval, maxGcPausePerIntervalMs = peakGc,
+            totalBeats, maxHeartbeatGapMs = peakBeat, maxDispatcherProbeMs = peakQueue,
+            monitorError, recent, gapLog
+        };
+
+        void Measure(string name, Action action)
+        {
+            string outer = stage;
+            stage = name;
+            long start = AwakeMs();
+            try { action(); }
+            catch { failedAt ??= name; throw; }
+            finally
+            {
+                long cost = AwakeMs()-start;
+                work[name] = cost;
+                maxima[name] = Math.Max(maxima.GetValueOrDefault(name), cost);
+                stage = outer;
+            }
+        }
+
+        static void Append(Queue<object> queue, object item, int capacity)
+        {
+            if (queue.Count == capacity) queue.Dequeue();
+            queue.Enqueue(item);
+        }
+
+        // One outstanding callback maximum. Never block this thread on the
+        // dispatcher, or timing a frozen dispatcher would itself freeze.
+        void Monitor(ManualResetEventSlim stop)
+        {
+            try
+            {
+                bool reported = false;
+                while (!stop.Wait(500))
+                {
+                    bool post;
+                    Stamp now, previousTick;
+                    long beatGap;
+                    lock (beatLock)
+                    {
+                        now = Now();
+                        previousTick = lastTick;
+                        beatGap = now.active-lastBeat.active;
+                        beatMax = Math.Max(beatMax,beatGap);
+                        lastBeat = now;
+                        beats++;
+                        post = posted < 0;
+                        if (post) posted = now.active;
+                    }
+                    if (post) window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)Reply);
+                    // A permanent hang might never return to Tick's catch block.
+                    if (!reported && now.active-previousTick.active > 5000)
+                    {
+                        reported = true;
+                        using var stream = new FileStream(Path.Combine(output,"stall.json"),FileMode.CreateNew,FileAccess.Write);
+                        JsonSerializer.Serialize(stream,new { stage, now, previousTick, beatGap });
+                    }
+                }
+            }
+            catch (Exception) { monitorError = true; }
+        }
+
+        void Reply()
+        {
+            lock (beatLock)
+            {
+                queueMax = Math.Max(queueMax, AwakeMs()-posted);
+                replies++;
+                posted = -1;
+            }
+        }
+
         // Unbiased time excludes sleep and hibernation. Reject long dispatcher
         // outages separately, even on machines which don't signal suspension.
         static long AwakeMs() => QueryUnbiasedInterruptTime(out var ticks)
@@ -169,26 +271,42 @@ internal sealed partial class Desk
                 [new("r","Study","me",["me","a"],true), new("s","Project","a",["me","a"],false)],
                 [new("a","Peer",27,210,0,"study",7,DateTimeOffset.UtcNow)]);
             Check(window.Roster.Count == 1, "duplicate study member");
-            DrawNext();
-            started = previous = DateTimeOffset.UtcNow;
-            lastActive = AwakeMs();
+            Measure("initialDraw",DrawNext);
             elapsed.Start();
-            SetSource(previous, lastActive);
+            lastBeat = lastTick = Now();
+            started = previous = lastTick.utc;
+            lastActive = lastTick.active;
+            Measure("ledger",()=>SetSource(previous,lastActive));
             if (power == null) Pump();
             else power.Run(Pump);
             if (error != null) throw error;
             Check(credited >= target && elapsed.ElapsedMilliseconds >= target, "interrupted");
-            Checkpoint(true);
+            Check(!monitorError, "heartbeat unavailable");
+            Measure("finalCheck",()=>Checkpoint(true));
+            Check(work["finalCheck"]<=5000, "final check over 5 s while awake");
         }
 
         void Pump()
         {
-            Checkpoint(false);
+            using var stop = new ManualResetEventSlim();
+            var watcher = new Thread(()=>Monitor(stop)) { IsBackground=true, Name="StudyMeter soak heartbeat" };
             var timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval=TimeSpan.FromSeconds(1) };
             timer.Tick += Tick;
-            timer.Start();
-            try { Dispatcher.PushFrame(frame); }
-            finally { timer.Stop(); timer.Tick -= Tick; }
+            watcher.Start();
+            try
+            {
+                Measure("checkpoint",()=>Checkpoint(false));
+                stage="dispatcher";
+                timer.Start();
+                Dispatcher.PushFrame(frame);
+            }
+            finally
+            {
+                timer.Stop();
+                timer.Tick -= Tick;
+                stop.Set();
+                watcher.Join();
+            }
         }
 
         // Exercise the rollover even when the laptop run doesn't span 05:00.
@@ -213,6 +331,9 @@ internal sealed partial class Desk
                 verify.Day(new(2027,1,1)).StudyMs == 4000, "midnight, 05:00 and pause fixture");
         }
 
+        const string LectureSite = "class.uricpa.com";
+        long lectureMs, lectureOnDisk, lectureRun, longestLectureMs;
+        bool lectureActive;
         void SetSource(DateTimeOffset when, long uptime)
         {
             // Includes idle reading, idle-away, lecture playback, stop/resume.
@@ -226,6 +347,14 @@ internal sealed partial class Desk
                 < 50 => ((StudySample?)null, (StudyKind?)null),
                 _ => (new StudySample("Goodnotes", IdleSeconds:240,Present:true), StudyKind.Study)
             };
+            // Extend the exercise after a sleep until there is an uninterrupted
+            // hour of saved idle-video activity. Never fill an acquisition gap.
+            lectureActive = minutes >= 180 && credited >= 70*60_000 && longestLectureMs < 3_600_000;
+            if (lectureActive)
+            {
+                sample = new StudySample("Google Chrome",LectureSite,IdleSeconds:240+lectureRun/1000,Video:true);
+                kind = StudyKind.Study;
+            }
             if (sample != null) Check(history.Classify(sample) == kind, "classification");
             if (source == null && kind != null && credited > 0) resumes++;
             source = kind;
@@ -236,46 +365,100 @@ internal sealed partial class Desk
         {
             try
             {
-                Check(!File.Exists(Path.Combine(output,"STOP")), "stopped");
-                var now = DateTimeOffset.UtcNow;
-                long active = AwakeMs();
-                long wall = now.ToUnixTimeMilliseconds() - previous.ToUnixTimeMilliseconds();
-                long delta = active - lastActive;
-                Check(delta >= 0 && wall >= 0, "clock reversed");
-                Check(StudyDate(now) == StudyStore.Key(now), "Seoul date");
-                if (delta > 5000 || wall > 5000 || Math.Abs(wall-delta) > 250)
+                Stamp stamp, prior;
+                int heartbeats, probes;
+                long beatGapMs, probeMs;
+                lock (beatLock)
                 {
-                    // Stop the example at the previous tick before resuming.
-                    history.Tick(null,previous,lastActive);
-                    skipped += wall;
+                    stamp = Now();
+                    prior = lastTick;
+                    lastTick = stamp;
+                    heartbeats = beats;
+                    probes = replies;
+                    beatGapMs = Math.Max(beatMax,stamp.active-lastBeat.active);
+                    probeMs = Math.Max(queueMax,posted < 0 ? 0 : stamp.active-posted);
+                    beats = replies = 0;
+                    beatMax = queueMax = 0;
+                }
+                long wall = stamp.utc.ToUnixTimeMilliseconds()-prior.utc.ToUnixTimeMilliseconds();
+                long delta = stamp.active-prior.active;
+                long gcMs = stamp.gc-prior.gc;
+                long stopwatchMs = stamp.mono-prior.mono;
+                totalBeats += heartbeats;
+                peakBeat = Math.Max(peakBeat,beatGapMs);
+                peakQueue = Math.Max(peakQueue,probeMs);
+                peakGc = Math.Max(peakGc,gcMs);
+                peakInterval = Math.Max(peakInterval,delta);
+                if (delta > 2000) slowIntervals++;
+
+                // Never excuse an awake stall solely because both threads
+                // stopped, or because a clock correction happened alongside it.
+                bool gap = delta > 5000 || wall > 5000 || Math.Abs(wall-delta)>250;
+                string category = delta>5000 ?
+                    gcMs >= 2500 ? "gc-pause" :
+                    beatGapMs >= 2000 ? "process-or-system-stall" :
+                    previousCost >= 2000 ? "ui-work" :
+                    probeMs >= 1500 || probes < 2 ? "dispatcher-stall" : "timer-delay" :
+                    wall-delta > 250 ? (stopwatchMs-delta > 250 ? "suspend-or-time-jump" : "utc-forward") :
+                    gap ? "clock-or-timer-gap" : delta>2000 ? "slow" : "ok";
+                var sample = new { utc=stamp.utc, category, wallMs=wall, awakeMs=delta, stopwatchMs, gcMs,
+                    heartbeats, beatGapMs, probes, probeMs, priorWorkMs=new Dictionary<string,long>(work) };
+                Append(recent,sample,12);
+                if (gap)
+                {
+                    Append(gapLog,sample,5);
+                    skipped += Math.Max(0,wall);
                     gaps++;
                     if (wall-delta > 250) suspends++;
                     else if (Math.Abs(delta-wall)>250) clockChanges++;
-                    else throw new SoakFailure("UI dispatcher stalled over 5 s while awake");
                 }
-                else
-                {
-                    if (LocalDate(previous) != LocalDate(now)) midnight++;
-                    if (StudyDate(previous) != StudyDate(now)) rollover++;
-                    credited += delta;
-                    cadence.Add(delta);
-                    if (source is StudyKind kind && wall > 0)
-                    {
-                        var key = StudyDate(previous);
-                        long boundary = new DateTimeOffset(key.AddDays(1).ToDateTime(new TimeOnly(5,0)),Seoul).ToUnixTimeMilliseconds();
-                        long first = Math.Min(wall,boundary-previous.ToUnixTimeMilliseconds());
-                        Credit(key,kind,first);
-                        if (wall>first) Credit(key.AddDays(1),kind,wall-first);
-                    }
-                }
-                previous = now;
-                lastActive = active;
-                SetSource(now,active);
-                if (credited>=nextDraw) DrawNext();
-                if (credited>=nextSave || delta>5000 || wall>5000) Checkpoint(false);
-                if (credited>=target && elapsed.ElapsedMilliseconds>=target) frame.Continue=false;
+                Check(delta >= 0 && wall >= 0, "clock reversed");
+                Check(delta <= 5000 && probeMs <= 5000 && beatGapMs <= 5000, "over 5 s while awake ("+category+")");
+                Check(!monitorError,"heartbeat unavailable");
+                work.Clear();
+                Measure("tick",()=>Advance(stamp.utc,stamp.active,delta,wall,gap));
+                previousCost = work["tick"];
+                // A long final callback still has to clear the next interval gate.
+                if (previousCost<4000 && credited>=target && elapsed.ElapsedMilliseconds>=target) frame.Continue=false;
             }
             catch (Exception ex) { error=ex; frame.Continue=false; }
+        }
+
+        void Advance(DateTimeOffset now,long active,long delta,long wall,bool gap)
+        {
+            Measure("stopCheck",()=>Check(!File.Exists(Path.Combine(output,"STOP")), "stopped"));
+            Check(StudyDate(now) == StudyStore.Key(now), "Seoul date");
+            if (gap)
+            {
+                lectureRun = 0;
+                Measure("resetLedger",()=>history.Tick(null,previous,lastActive));
+            }
+            else
+            {
+                if (LocalDate(previous) != LocalDate(now)) midnight++;
+                if (StudyDate(previous) != StudyDate(now)) rollover++;
+                if (lectureActive)
+                {
+                    lectureMs += wall;
+                    lectureRun += wall;
+                    longestLectureMs = Math.Max(longestLectureMs,lectureRun);
+                }
+                credited += delta;
+                cadence.Add(delta);
+                if (source is StudyKind kind && wall > 0)
+                {
+                    var key = StudyDate(previous);
+                    long boundary = new DateTimeOffset(key.AddDays(1).ToDateTime(new TimeOnly(5,0)),Seoul).ToUnixTimeMilliseconds();
+                    long first = Math.Min(wall,boundary-previous.ToUnixTimeMilliseconds());
+                    Credit(key,kind,first);
+                    if (wall>first) Credit(key.AddDays(1),kind,wall-first);
+                }
+            }
+            previous = now;
+            lastActive = active;
+            Measure("ledger",()=>SetSource(now,active));
+            if (credited>=nextDraw) Measure("draw",DrawNext);
+            if (credited>=nextSave || gap) Measure("checkpoint",()=>Checkpoint(false));
         }
 
         void Credit(DateOnly day, StudyKind kind, long ms)
@@ -287,6 +470,30 @@ internal sealed partial class Desk
         void DrawNext()
         {
             var time = Stopwatch.StartNew();
+            Measure("navigate",NavigateNext);
+            var shell = window.shell;
+            Measure("layout",()=>
+            {
+                shell.Measure(new Size(1060,746));
+                shell.Arrange(new Rect(0,0,1060,746));
+                shell.UpdateLayout();
+                Check(shell.Children.Count==2 && window.mainSlot.ActualWidth>300 && !window.IsVisible, "hidden layout");
+            });
+            Measure("render",()=>
+            {
+                bitmap.Clear();
+                bitmap.Render(shell);
+                var pixel = new byte[4];
+                bitmap.CopyPixels(new Int32Rect(1,1,1,1),pixel,4,0);
+                Check(pixel[3]>0, "empty offscreen render");
+            });
+            pages[window.page]++;
+            renders.Add(time.ElapsedMilliseconds);
+            nextDraw = credited+10_000;
+        }
+
+        void NavigateNext()
+        {
             int index = renders.Count;
             window.today = StudyStore.Today;
             window.weekRanks = index%2 == 1;
@@ -302,19 +509,6 @@ internal sealed partial class Desk
                 }
             }
             window.mainSlot.BeginAnimation(OpacityProperty,null);
-            var shell = window.shell;
-            shell.Measure(new Size(1060,746));
-            shell.Arrange(new Rect(0,0,1060,746));
-            shell.UpdateLayout();
-            Check(shell.Children.Count==2 && window.mainSlot.ActualWidth>300 && !window.IsVisible, "hidden layout");
-            bitmap.Clear();
-            bitmap.Render(shell);
-            var pixel = new byte[4];
-            bitmap.CopyPixels(new Int32Rect(1,1,1,1),pixel,4,0);
-            Check(pixel[3]>0, "empty offscreen render");
-            pages[window.page]++;
-            renders.Add(time.ElapsedMilliseconds);
-            nextDraw = credited+10_000;
         }
 
         static long P95(List<long> values)
@@ -324,9 +518,8 @@ internal sealed partial class Desk
             return sorted[(int)Math.Ceiling(sorted.Length*.95)-1];
         }
 
-        void Checkpoint(bool done)
+        void Reopen()
         {
-            history.Flush();
             using (var reopened = new StudyStore(path))
             {
                 Check(history.Complete && reopened.Complete, "persistence");
@@ -336,12 +529,28 @@ internal sealed partial class Desk
                     long ms = (long)Math.Round(reopened.Day(pair.Key).ExactHourly(kind).Sum()*60_000);
                     Check(ms == pair.Value[(int)kind], "reopened duration mismatch");
                 }
+                lectureOnDisk = expected.Keys.SelectMany(day=>reopened.Day(day).Sources)
+                    .Where(a=>a.Domain==LectureSite && a.Kind==StudyKind.Study).Sum(a=>a.Ms);
+                Check(lectureOnDisk==lectureMs,"saved lecture time mismatch");
                 reads++;
             }
-            using var process = Process.GetCurrentProcess();
-            long bytes = process.PrivateMemorySize64;
+        }
+
+        void Checkpoint(bool done)
+        {
+            Measure("flush",history.Flush);
+            Measure("reopen",Reopen);
+            long bytes = 0, cpuMs = 0;
+            int handleCount = 0;
+            Measure("resources",()=>
+            {
+                using var process = Process.GetCurrentProcess();
+                bytes = process.PrivateMemorySize64;
+                handleCount = process.HandleCount;
+                cpuMs = (long)process.TotalProcessorTime.TotalMilliseconds;
+            });
             peakPrivate = Math.Max(bytes,peakPrivate);
-            if (baseline==0 || credited<5*60_000) { baseline=bytes; handles=process.HandleCount; }
+            if (baseline==0 || credited<5*60_000) { baseline=bytes; handles=handleCount; }
             long ui95 = P95(renders), tick95 = P95(cadence);
             var totals = Enumerable.Range(0,4).Select(i=>expected.Values.Sum(a=>a[i])).ToArray();
             var status = new
@@ -356,9 +565,24 @@ internal sealed partial class Desk
                 syntheticBoundariesPassed=true, samples=cadence.Count, tickP95Ms=tick95,
                 draws=pages, layoutAndRenderP95Ms=ui95, resumes, reopenChecks=reads,
                 syntheticStudyMs=totals[0], syntheticExcludedMs=totals[1], syntheticUnclassifiedMs=totals[2], syntheticAwayMs=totals[3],
-                privateBytes=bytes, peakPrivateBytes=peakPrivate, privateGrowthBytes=bytes-baseline, handles=process.HandleCount,
-                cpuMs=(long)process.TotalProcessorTime.TotalMilliseconds
+                privateBytes=bytes, peakPrivateBytes=peakPrivate, privateGrowthBytes=bytes-baseline, handles=handleCount,
+                syntheticLectureMs=lectureOnDisk, longestLectureMs, lectureActive, cpuMs, timing=Diagnostics()
             };
+            Measure("progressWrite",()=>SaveReport(status));
+            Check(power?.Failed != true, "temporary AC request failed");
+            Check(bytes < 1024L*1024*1024 && bytes-baseline < 256L*1024*1024 && handleCount-handles<1024,
+                "resource limit");
+            if (done)
+            {
+                Check(totals.All(ms=>ms>0) && pages.All(n=>n>0) && resumes>0, "insufficient coverage");
+                Check(minutes<180 || longestLectureMs>=3_600_000, "continuous lecture coverage");
+                Check(ui95<=1500 && tick95<=2000, "UI timing");
+            }
+            nextSave = credited+30_000;
+        }
+
+        void SaveReport(object status)
+        {
             string file = Path.Combine(output,"progress.json");
             string pending = Path.Combine(output, Path.GetRandomFileName());
             using (var stream = new FileStream(pending,FileMode.CreateNew,FileAccess.Write))
@@ -369,15 +593,6 @@ internal sealed partial class Desk
                 try { File.Move(pending,file,true); break; }
                 catch (IOException) when (attempt < 5) { Thread.Sleep(50); }
             }
-            Check(power?.Failed != true, "temporary AC request failed");
-            Check(bytes < 1024L*1024*1024 && bytes-baseline < 256L*1024*1024 && process.HandleCount-handles<1024,
-                "resource limit");
-            if (done)
-            {
-                Check(totals.All(ms=>ms>0) && pages.All(n=>n>0) && resumes>0, "insufficient coverage");
-                Check(ui95<=1500 && tick95<=2000, "UI timing");
-            }
-            nextSave = credited+30_000;
         }
     }
 }

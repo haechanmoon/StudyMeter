@@ -24,7 +24,8 @@ internal static class PresenceProbe
     // Start MediaCapture on the UI thread to allow the system privacy prompt.
     // Never open the microphone. A manual connection check never supplies a
     // measurement or updates the automatic last-seen time.
-    internal static async Task<Result> CheckAsync(string? deviceId, Func<bool> allowed, CancellationToken stop)
+    internal static async Task<Result> CheckAsync(string? deviceId, Func<bool> allowed, CancellationToken stop,
+        bool requireTorsoTest = false)
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
@@ -41,7 +42,7 @@ internal static class PresenceProbe
                     available.FirstOrDefault(d => d.Id == deviceId);
                 if (device == null) return new(null, "카메라 연결과 선택한 장치를 확인해 주세요.");
                 if (!allowed()) throw new OperationCanceledException();
-                return await ProbeAsync(device.Id, allowed, attempt != 0, cancel);
+                return await ProbeAsync(device.Id, allowed, attempt != 0, cancel, requireTorsoTest);
             }
             catch (UnauthorizedAccessException) { return new(null, "Windows 설정에서 데스크톱 앱의 카메라 사용을 허용해 주세요."); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested || !allowed()) { throw; }
@@ -54,9 +55,9 @@ internal static class PresenceProbe
     // No model input is needed when Windows already found a face.
     readonly record struct Sample(bool FaceChecked, float[]? BodyInput);
 
-    static async Task<Result> ProbeAsync(string deviceId, Func<bool> allowed, bool retry, CancellationToken cancel)
+    static async Task<Result> ProbeAsync(string deviceId, Func<bool> allowed, bool retry, CancellationToken cancel, bool requireTorsoTest)
     {
-        var sample = await CaptureAsync(deviceId, allowed, retry, cancel);
+        var sample = await CaptureAsync(deviceId, allowed, retry, cancel, requireTorsoTest);
         // The reader and camera are both closed before starting inference.
         try
         {
@@ -87,7 +88,7 @@ internal static class PresenceProbe
         }
     }
 
-    static async Task<Sample> CaptureAsync(string deviceId, Func<bool> allowed, bool retry, CancellationToken cancel)
+    static async Task<Sample> CaptureAsync(string deviceId, Func<bool> allowed, bool retry, CancellationToken cancel, bool requireTorsoTest)
     {
         cancel.ThrowIfCancellationRequested();
         using var capture = new MediaCapture();
@@ -133,7 +134,9 @@ internal static class PresenceProbe
                     {
                         using var grey = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Gray8);
                         var faces = await detector.DetectFacesAsync(grey).AsTask(cancel);
-                        if (faces.Count != 0) return new(true, null);
+                        // The guided torso check must exercise the second detector
+                        // even if the learner's face stays in the frame.
+                        if (!requireTorsoTest && faces.Count != 0) return new(true, null);
                     }
                     catch (Exception) when (!cancel.IsCancellationRequested) { detector = null; }
                 }
