@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows.Automation;
 using Windows.Media;
 using Windows.Media.Control;
@@ -48,15 +47,7 @@ internal static class WindowProbe
         _ => id
     };
 
-    static readonly string[] PrivateLabels = [
-        "시크릿", "incognito", "inprivate", "비공개 창", "게스트", "guest mode", "guest profile", "guest window",
-        "シークレット", "ゲスト", "隐身", "无痕", "無痕", "隱私", "隱身", "瀏覽私密",
-        "privée", "privado", "privada", "privata", "anônima", "anonima", "инкогнито",
-        "inkognito", "incógnito", "in incognito", "gizli", "ẩn danh", "private browsing", "private mode"
-    ];
-
-    internal static bool PrivateCaption(string? label)
-        => label != null && PrivateLabels.Any(marker => label.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    internal static bool PrivateCaption(string? label) => ConversationTitle.PrivateCaption(label);
 
     static bool AddressBar(string id, string role, string name)
         => id is "addressEditBox" or "OmniboxViewViews" || role is "OmniboxViewViews" ||
@@ -71,13 +62,92 @@ internal static class WindowProbe
         return size == 0 || size >= value.Capacity - 1 ? "" : value.ToString();
     }
 
-    public static string? ChatAppTitle(DesktopForeground front)
+    // WebView2/Chromium can expose the focused element from a renderer
+    // process. Prove window ownership by following parents to the *same*
+    // foreground root. Never request a field name/value, selected text or
+    // document body. Only the outer web document can supply
+    // a title, never an iframe, a prompt or a nested dialog.
+    static bool TryFocusedDocument(DesktopForeground front, AutomationElement root,
+        CancellationToken cancel, out string? name)
     {
-        if (!front.IsCurrent) return null;
-        var focused = AutomationElement.FocusedElement;
-        if (focused != null && (focused.Current.ProcessId != front.Pid || focused.Current.IsPassword)) return null;
-        string title = Caption(front.Window);
-        return front.IsCurrent && !PrivateCaption(title) ? title : null;
+        name = null;
+        if (cancel.IsCancellationRequested || !front.IsCurrent) return false;
+        var item = AutomationElement.FocusedElement;
+        AutomationElement? document = null;
+        for (int depth = 0; item != null && depth < 48; depth++)
+        {
+            if (cancel.IsCancellationRequested || front != DesktopForeground.Current) return false;
+            var info = item.Current;
+            if (info.IsPassword || depth == 0 && info.IsOffscreen) return false;
+            if (Automation.Compare(item, root))
+            {
+                if (document == null) return true;
+                var page = document.Current;
+                if (page.IsOffscreen) return false;
+                if (page.FrameworkId is not ("Chrome" or "Edge" or "MicrosoftEdge")) return true;
+                name = page.Name;
+                return !cancel.IsCancellationRequested && front.IsCurrent && document.Current.Name == name;
+            }
+            if (info.ControlType == ControlType.Window) return false;
+            if (info.ControlType == ControlType.Document) document = item;
+            item = TreeWalker.RawViewWalker.GetParent(item);
+        }
+        return false;
+    }
+
+    static Condition Matches(AutomationProperty property, params object[] values) =>
+        new OrCondition(values.Select(value => new PropertyCondition(property, value)).ToArray());
+
+    // Some app versions expose a constant window/document name but mark a
+    // conversation as selected in the history navigation. Restrict the query
+    // to a specific history container. No text elements, general headings,
+    // arbitrary links, focused edits or unselected conversation names.
+    internal static string? SelectedConversation(AutomationElement root, Func<bool> active)
+    {
+        if (!active()) return null;
+        var history = root.FindFirst(TreeScope.Descendants, new AndCondition(
+            Matches(AutomationElement.ControlTypeProperty, ControlType.List, ControlType.Tree, ControlType.Group, ControlType.Pane),
+            new OrCondition(
+                Matches(AutomationElement.AutomationIdProperty, "history", "chat-history", "ChatHistory", "ConversationList"),
+                Matches(AutomationElement.NameProperty, "Chat history", "Conversation history", "Your chats",
+                    "채팅 기록", "대화 기록", "내 채팅")),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+        if (history == null || !active()) return null;
+
+        var selected = history.FindAll(TreeScope.Descendants, new AndCondition(
+            Matches(AutomationElement.ControlTypeProperty, ControlType.ListItem, ControlType.TreeItem,
+                ControlType.TabItem, ControlType.Hyperlink),
+            new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+        if (selected.Count != 1 || !active()) return null;
+        var current = selected[0];
+        if (current.Current.IsPassword || current.Current.IsOffscreen) return null;
+        if (current.Current.ControlType == ControlType.Hyperlink)
+        {
+            // The destination of the one selected history link is used only
+            // to validate the route. Never query values of other controls.
+            if (!current.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) ||
+                raw is not ValuePattern link || !ConversationTitle.IsConversation(link.Current.Value)) return null;
+        }
+        if (!active()) return null;
+        string name = current.Current.Name;
+        return active() && current.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty) is true &&
+            !current.Current.IsOffscreen && current.Current.Name == name ? name : null;
+    }
+
+    public static string? ChatAppTitle(DesktopForeground front, CancellationToken cancel)
+    {
+        if (cancel.IsCancellationRequested || !front.IsCurrent) return null;
+        string caption = Caption(front.Window);
+        if (PrivateCaption(caption)) return null;
+        var root = AutomationElement.FromHandle(front.Window);
+        if (root == null || root.Current.ProcessId != front.Pid || root.Current.IsOffscreen) return null;
+        string window = root.Current.Name;
+        if (PrivateCaption(window) || !TryFocusedDocument(front, root, cancel, out var document)) return null;
+        var title = ConversationTitle.Desktop(caption, window, document,
+            () => SelectedConversation(root, () => !cancel.IsCancellationRequested && front.IsCurrent));
+        return !cancel.IsCancellationRequested && front.IsCurrent && Caption(front.Window) == caption &&
+            root.Current.Name == window ? title : null;
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -138,44 +208,19 @@ internal static class WindowProbe
         if (!address.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) || raw is not ValuePattern value)
             return Page.NoAccess;
         var original = value.Current.Value;
-        var result = Parse(original, caption);
+        var result = Parse(original, caption, () =>
+            TryFocusedDocument(front, root, cancel, out var document) ? document : null);
         if (cancel.IsCancellationRequested || !front.IsCurrent || address.Current.HasKeyboardFocus ||
             value.Current.Value != original || Caption(front.Window) != caption) return Page.Unknown;
         return result;
     }
 
     // Full URLs and the browser caption never enter the study ledger.
-    internal static Page Parse(string address, string windowTitle)
+    internal static Page Parse(string address, string windowTitle, Func<string?>? readDocumentName = null)
     {
-        if (string.IsNullOrWhiteSpace(address) || address.Length > 16384 || PrivateCaption(windowTitle))
+        if (PrivateCaption(windowTitle) || StudyStore.Host(address) is not { } domain)
             return Page.Unknown;
-        var candidate = address.Trim();
-        var domain = StudyStore.Host(candidate);
-        if (domain is null) return Page.Unknown;
-        if (!candidate.Contains("://", StringComparison.Ordinal)) candidate = "https://" + candidate;
-        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url) ||
-            url.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(url.UserInfo) ||
-            url.HostNameType != UriHostNameType.Dns || !url.Host.Contains('.')) return Page.Unknown;
-        if (domain is not ("chatgpt.com" or "www.chatgpt.com" or "chat.openai.com" or "www.chat.openai.com") ||
-            url.Scheme != "https" || !url.IsDefaultPort) return new(domain);
-        // Use the original encoded path. Uri normalizes "..", escaped route
-        // letters and some Unicode hosts, which cannot establish a chat route.
-        int slash = candidate.IndexOf('/', "https://".Length);
-        if (slash == -1) return new(domain);
-        string authority = candidate["https://".Length..slash];
-        if (!authority.Equals(domain, StringComparison.OrdinalIgnoreCase) &&
-            !authority.Equals(domain + ":443", StringComparison.OrdinalIgnoreCase)) return new(domain);
-        string route = candidate[slash..].Split('?', '#')[0];
-        if (!Regex.IsMatch(route, "^/(?:g/g-[A-Za-z0-9][A-Za-z0-9_-]*/)?c/[A-Za-z0-9][A-Za-z0-9_-]*/?$"))
-            return new(domain);
-        // The window title can include a profile label. Strip it and the
-        // browser suffix before the shared conversation-title sanitizer.
-        var clean = Regex.Replace(windowTitle.Replace("\u200b", ""),
-            @"\s+[-–—]\s+(?:[^–—-]{1,80}\s+[–—]\s+)?(?:Microsoft Edge|Google Chrome)(?:\s+\(.*\))?$", "").Trim();
-        if (clean.Length == 0 || clean == address || clean.Contains("://") ||
-            clean.Contains("chatgpt.com/", StringComparison.OrdinalIgnoreCase) ||
-            clean.Contains("chat.openai.com/", StringComparison.OrdinalIgnoreCase)) return new(domain);
-        return new(domain, clean);
+        return new(domain, ConversationTitle.Browser(address, windowTitle, readDocumentName));
     }
 
     internal static bool Academy(string domain) => domain == "uricpa.com" || domain.EndsWith(".uricpa.com", StringComparison.Ordinal);

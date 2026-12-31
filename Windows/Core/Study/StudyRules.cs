@@ -113,7 +113,8 @@ public sealed partial class StudyStore
 
     private static string CanonicalApp(string app) => app.ToLowerInvariant() switch
     {
-        "codex" or "chatgpt" => "ChatGPT",
+        "chatgpt" => "ChatGPT",
+        "codex" => "Codex",
         "chrome" or "google chrome" => "Google Chrome",
         "msedge" or "microsoft edge" => "Microsoft Edge",
         "굿노트" or "굿노트 5" or "굿노트 6" or "goodnotes" or "goodnotes 5" or "goodnotes 6" or "goodnotesapp" => "Goodnotes",

@@ -29,64 +29,38 @@ internal sealed partial class Desk
         return false;
     }
 
-    void EditActivity(DateOnly date, StudyActivity activity)
+    FrameworkElement ActivityEditor(DateOnly date, StudyActivity activity, Action dismiss, FrameworkElement? scope = null)
     {
-        if (activity.IsChat) EditNamedActivity(date, activity.Name);
-        else EditSource(date, activity);
-    }
-
-    // Weekly rows and the ChatGPT disclosure can represent several sources.
-    // Avoid changing the first one silently or editing the entire group.
-    void EditNamedActivity(DateOnly date, string name)
-    {
-        var entries = store.Day(date).Sources.Where(s => s.Kind == StudyKind.Study && s.Name == name).ToList();
-        if (entries.Count == 1) { EditSource(date, entries[0]); return; }
-        var host = Dialog("수정할 활동");
-        var options = Col(Txt(name, 16, true, null, true), Place(Txt(FullDate(date), 13, false, Muted), 0, 5), Rule());
-        foreach (var entry in entries)
-        {
-            string source = entry.Domain.Length == 0 ? entry.App : entry.App + "   " + entry.Domain;
-            var row = Pair(Txt(source, 13.5, true), Txt(Brief(entry.Ms), 13, false, Muted));
-            options.Children.Add(Btn(row, () => { host.Close(); EditSource(date, entry); }, source, null, 40, 5, true));
-        }
-        if (entries.Count == 0) options.Children.Add(Txt("분류가 바뀌었어요. 목록을 다시 열어 주세요.", 13, false, Muted, true));
-        host.Content = Scroll(Box(options, Paper, 0, 20));
-        host.ShowDialog();
-    }
-
-    void EditSource(DateOnly date, StudyActivity activity)
-    {
-        var host = Dialog("분류 수정");
-        host.Content = Scroll(Box(EditView(host, date, activity), Paper, 0, 22));
-        host.ShowDialog();
-    }
-
-    FrameworkElement EditView(Window host, DateOnly date, StudyActivity activity)
-    {
-        var info = Pair(ActivityIcon(activity), Col(Txt(activity.Name, 16, true, null, true),
-            activity.Domain == "" ? null : Place(Txt(activity.Domain, 12, false, Muted, true), 0, 3),
-            Place(Txt(FullDate(date), 12, false, Muted), 0, 4)), 10, true);
-        var heading = Pair(info, Txt(Brief(activity.Ms), 14, true, Muted));
-        bool eligible = store.CanRemember(activity);
         bool site = activity.Domain.Length > 0;
-        bool quick = activity.Kind == StudyKind.Unclear && eligible;
-        StudyKind selection = activity.Kind;
+        bool eligible = store.CanRemember(activity);
         StudyKind? saved = store.Apps.TryGetValue(activity.App, out var existing) ? existing : null;
-        bool remember = quick;
-        var message = Txt("", 13, false, WarningInk, true);
+        bool quick = activity.Kind == StudyKind.Unclear && eligible && (site || saved == null);
+        // Register an unfamiliar site by default. An application rule is always opt-in.
+        bool remember = quick && site;
+        var selection = activity.Kind;
+        var duration = ActivityTime(activity.Ms);
+        var heading = Txt(quick && site ? activity.Domain : activity.Name, 14, true, null, true);
+        heading.MaxHeight = heading.LineHeight * 2;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        heading.ToolTip = activity.Domain.Length > 0 ? activity.Domain : activity.Name;
+        var message = Txt("", 12.5, false, WarningInk, true);
+        message.Visibility = Visibility.Collapsed;
         var explanation = Txt("", 13, false, Muted, true);
-        var chooser = Box(null);
-        var options = Box(null);
+        void ClearError() => message.Visibility = Visibility.Collapsed;
         void Apply(StudyKind kind)
         {
             bool ok = TryEdit(message, () =>
             {
+                // Correct intentionally ignores same-category edits. A user can
+                // still choose to save or clear just the future application rule.
                 if (kind == activity.Kind && remember && eligible && !site)
                     store.SetApp(activity.App, kind == StudyKind.Unclear ? null : kind);
                 else store.Correct(date, activity, kind, remember);
             });
-            if (!ok) return;
-            host.Close();
+            if (!ok) { message.Visibility = Visibility.Visible; return; }
+            dismiss();
+            if (page == 0 && filter == StudyKind.Unclear && !store.Day(date).Activities.Any(a => a.Kind == StudyKind.Unclear))
+                filter = StudyKind.Study;
             RecordsChanged();
         }
         if (quick)
@@ -94,43 +68,69 @@ internal sealed partial class Desk
             void Hint(bool value)
             {
                 remember = value;
-                message.Text = "";
+                ClearError();
                 explanation.Text = !remember ? "선택한 날의 미분류 시간만 바꿔요." :
                     site ? "다음부터 하위 도메인도 자동으로 분류해요." : "다음부터 이 앱을 자동으로 분류해요.";
             }
-            Hint(true);
-            var toggle = Check(site ? "앞으로도 이 사이트에 적용" : "앞으로도 이 앱에 적용", true, Hint);
-            var actions = Split(Cmd("공부로 분류", () => Apply(StudyKind.Study), true, "\uE73E"),
-                Cmd("공부에서 제외", () => Apply(StudyKind.Distract), false, "\uE738"), 8);
-            return Col(heading, Rule(14), toggle, Place(explanation, 22, 1), message, Place(actions, 0, 16));
+            Hint(remember);
+            var toggle = Check(site ? "앞으로도 이 사이트에 적용" : "앞으로도 이 앱에 적용", remember, Hint);
+            var actions = Split(Btn(Txt("공부로 분류", 13, true, Brushes.White), () => Apply(StudyKind.Study), "공부로 분류", Strong),
+                Btn(Txt("공부에서 제외", 13, true), () => Apply(StudyKind.Distract), "공부에서 제외", Quiet), 8);
+            var name = Pair(Sym(site ? "\uE774" : "\uECAA", 15, Accent), heading, 7, true);
+            return Col(Pair(name, Txt(duration, 13, false, Muted)), Place(toggle, 0, 10), explanation,
+                Place(message, 0, 9), Place(actions, 0, 15));
         }
 
-        var apply = Cmd("수정", () => Apply(selection));
+        var apply = Btn(Txt("수정", 13, false, Brushes.White), () => Apply(selection), "수정", Strong, 27, 12);
         apply.IsDefault = true;
-        var cancel = Cmd("취소", host.Close, false);
+        var cancel = Btn(Txt("취소", 13), dismiss, "취소", Quiet, 27, 12);
+        var options = Box(null);
+        var segments = new UniformGrid { Rows = 1 };
         void DrawChoice()
         {
-            chooser.Child = Segment(categories.Take(3).Select(KindLabel).ToArray(), (int)selection, i =>
+            for (int i = 0; i < segments.Children.Count; i++)
             {
-                selection = categories[i]; remember = false;
-                message.Text = ""; DrawChoice();
-            });
+                var button = (Button)segments.Children[i];
+                bool selected = selection == categories[i];
+                button.Background = selected ? Paint(0xcdcdd0, 0x626268) : Brushes.Transparent;
+                AutomationProperties.SetItemStatus(button, selected ? "선택됨" : "");
+            }
             bool allow = eligible && !site && selection != saved && (selection != StudyKind.Unclear || saved != null);
             void Update(bool value)
             {
                 remember = value;
+                ClearError();
                 apply.IsEnabled = selection != activity.Kind || remember && allow;
-                explanation.Text = !remember ? "선택한 날의 이 활동만 수정해요." :
+                apply.Background = apply.IsEnabled ? Strong : Quiet;
+                ((TextBlock)apply.Content).Foreground = apply.IsEnabled ? Brushes.White : Muted;
+                explanation.Text = !remember ? $"선택한 날짜의 이 활동 {duration}만 수정해요." :
                     selection == StudyKind.Unclear ? "다음부터 앱을 다시 자동으로 판별해요." : "선택한 날과 앞으로의 기록에 적용해요.";
             }
-            Update(remember && allow);
-            options.Child = allow ? Check(selection == StudyKind.Unclear ? "저장한 앱 분류 해제" : "앞으로도 이 앱에 적용", remember, Update) : null;
+            Update(false);
+            options.Child = allow ? Place(Check(selection == StudyKind.Unclear ? "저장한 앱 분류 해제" : "앞으로도 이 앱에 적용", false, Update), 0, 8) : null;
+        }
+        foreach (var kind in categories.Take(3))
+        {
+            var label = kind == StudyKind.Unclear ? "확인 필요" : KindLabel(kind);
+            segments.Children.Add(Btn(Txt(label, 12.5), () =>
+            {
+                if (selection == kind) return;
+                selection = kind;
+                DrawChoice();
+            }, label, null, 25, 3));
         }
         DrawChoice();
-        FrameworkElement link = site ? Link("사이트 설정", () => { host.Close(); OpenSites(activity.Domain); }) : Txt("");
+        var chooser = Box(segments, Paint(0xebebed, 0x38383c), 7);
+        chooser.Width = 210;
+        chooser.HorizontalAlignment = HorizontalAlignment.Left;
+        FrameworkElement link = site ? Btn(Txt("사이트 설정", 13, false, Accent), () =>
+        {
+            dismiss();
+            OpenSites(activity.Domain);
+        }, "사이트 설정", null, 27, 0) : Txt("");
         link.HorizontalAlignment = HorizontalAlignment.Left;
-        return Col(heading, Rule(14), explanation, Place(chooser, 0, 12, 0, 5), options, message,
-            Place(Pair(link, Row(cancel, Place(apply, 6))), 0, 12));
+        return Col(heading, scope, Place(explanation, 0, 11), Place(chooser, 0, 12), options,
+            Place(message, 0, 8), Place(Pair(link, Row(cancel, Place(apply, 7))), 0, 13));
     }
 
     void Sites() => OpenSites("");
@@ -236,135 +236,49 @@ internal sealed partial class Desk
         _ => Brief(ms)
     };
 
-    void MinuteDetails(DateOnly date, int? hour = null)
+    FrameworkElement MinuteView(DateOnly date)
     {
-        var host = Dialog("시간대별 활동", Math.Min(794, SystemParameters.WorkArea.Width - 24));
-        host.Content = Scroll(Box(MinuteView(date, hour), Paper, 0, 22));
-        host.ShowDialog();
+        var slices = store.Slices(date);
+        if (slices.Count == 0)
+            return Center(Txt(store.Day(date).Unreadable ? "기록을 읽을 수 없어요." : "이날의 활동 기록이 없어요.", 13, false, Muted));
+        var grid = Col(Place(Txt("한 칸은 1분이에요. 칸을 눌러 1분 또는 이어진 구간을 수정하세요.", 13, false, Muted, true), 0, 0, 0, 7));
+        var minutes = slices.ToLookup(s => s.Position);
+        foreach (int hour in slices.Select(s => s.Position / 60).Distinct().Order())
+        {
+            var cells = new UniformGrid { Columns = 60, Rows = 1 };
+            for (int m = 0; m < 60; m++)
+            {
+                int position = hour * 60 + m;
+                var values = minutes[position].GroupBy(s => (s.App, s.Domain, s.Kind))
+                    .Select(group => group.First() with { Ms = group.Sum(s => s.Ms) })
+                    .OrderByDescending(s => s.Ms).ToArray();
+                FrameworkElement cell;
+                if (values.Length == 0) cell = Box(null, Quiet, 2);
+                else
+                {
+                    string label = StudyStore.Clock(position) + "\n" + string.Join("\n",
+                        values.Select(s => $"{s.Name}   {KindLabel(s.Kind)}   {SliceDuration(s.Ms)}"));
+                    var button = Btn(Box(null, CategoryInk(values[0].Kind), 2), () => { }, label, null, 17, 0, true);
+                    button.VerticalContentAlignment = VerticalAlignment.Stretch;
+                    ((Border)button.Content).Height = 15;
+                    button.Click += (_, _) => EditMinute(button, date, values, slices);
+                    ToolTipService.SetInitialShowDelay(button, 60);
+                    ToolTipService.SetBetweenShowDelay(button, 500);
+                    cell = button;
+                }
+                cells.Children.Add(Place(cell, 0, 0, 1));
+            }
+            var labelHour = Txt($"{(hour + 5) % 24}시", 12, false, Muted);
+            labelHour.Width = 34;
+            grid.Children.Add(Place(Pair(labelHour, cells, 1, true), 0, 5));
+        }
+        return grid;
     }
 
-    FrameworkElement MinuteView(DateOnly date, int? hour = null)
+    void EditMinute(FrameworkElement anchor, DateOnly date, MinuteSlice[] values, List<MinuteSlice> daySlices)
     {
-        var container = Box(null);
-        var viewport = Scroll(Col(), Math.Clamp(SystemParameters.WorkArea.Height - 430, 125, 310));
-        int selected = hour ?? -1;
-
-        void Refresh()
-        {
-            var slices = store.Slices(date);
-            var byPosition = slices.ToLookup(s => s.Position);
-            var byHour = slices.ToLookup(s => s.Position / 60);
-            var legend = Row();
-            foreach (var kind in categories)
-            {
-                int ms = slices.Where(s => s.Kind == kind).Sum(s => s.Ms);
-                if (ms == 0) continue;
-                var marker = Box(null, CategoryInk(kind), 4); marker.Height = marker.Width = 8;
-                legend.Children.Add(Place(Row(marker, Place(Txt(KindLabel(kind) + " " + SliceDuration(ms), 12, false, Muted), 6)), 0, 0, 16));
-            }
-            var bars = new UniformGrid { Columns = 24, Rows = 1 };
-            var matrix = Col();
-            var hourRows = new Dictionary<int, FrameworkElement>();
-            var hourLabels = new Dictionary<int, TextBlock>();
-            void Jump(int h)
-            {
-                selected = h;
-                if (!hourRows.TryGetValue(h, out var row)) return;
-                foreach (var (index, label) in hourLabels)
-                {
-                    label.Foreground = index == selected ? Accent : Muted;
-                    label.FontWeight = index == selected ? FontWeights.SemiBold : FontWeights.Normal;
-                }
-                viewport.UpdateLayout();
-                viewport.ScrollToVerticalOffset(row.TranslatePoint(new Point(), (UIElement)viewport.Content).Y);
-                if (Motion) Fade(row, .28);
-            }
-            for (int h = 0; h < 24; h++)
-            {
-                int captured = h;
-                bool active = h == selected;
-                string label = $"{(h + 5) % 24:00}시";
-                var stacks = Col(); stacks.VerticalAlignment = VerticalAlignment.Bottom;
-                var tip = new List<string> { StudyStore.Clock(h * 60) + " – " + StudyStore.Clock((h + 1) * 60) };
-                foreach (var kind in categories.Reverse())
-                {
-                    int ms = byHour[h].Where(s => s.Kind == kind).Sum(s => s.Ms);
-                    if (ms == 0) continue;
-                    tip.Add($"{KindLabel(kind)}  {SliceDuration(ms)}");
-                    var bar = Box(null, CategoryInk(kind), 1.5);
-                    bar.Height = Math.Max(1, 100d * ms / 3_600_000);
-                    stacks.Children.Add(bar);
-                }
-                var stack = Box(stacks, Quiet, 3); stack.Height = 102;
-                var tick = Center(Txt(h % 3 == 0 ? label[..2] : "", 11.5, false, Muted));
-                var barButton = Btn(Col(Place(stack, 4, 0, 4), Place(tick, 0, 5)), () => Jump(captured),
-                    string.Join("\n", tip), null, 129, 0, true);
-                barButton.IsEnabled = byHour.Contains(h);
-                bars.Children.Add(barButton);
-                if (!byHour.Contains(h)) continue;
-
-                var cells = new UniformGrid { Columns = 60, Rows = 1 };
-                for (int m = 0; m < 60; m++)
-                {
-                    int position = h * 60 + m;
-                    var values = byPosition[position].GroupBy(s => (s.App, s.Domain, s.Kind))
-                        .Select(group => group.First() with { Ms = group.Sum(s => s.Ms) })
-                        .OrderByDescending(s => s.Ms).ToArray();
-                    FrameworkElement cell;
-                    if (values.Length == 0) cell = Box(null, Quiet, 2);
-                    else
-                    {
-                        string details = string.Join("\n", values.Select(s => $"{s.Name}   {KindLabel(s.Kind)}   {SliceDuration(s.Ms)}"));
-                        var fill = Box(null, CategoryInk(values[0].Kind), 2); fill.Height = 19;
-                        cell = Btn(fill, () =>
-                        {
-                            var owner = Window.GetWindow(container) ?? this;
-                            EditMinute(owner, date, values, slices, Refresh);
-                        }, StudyStore.Clock(position) + "\n" + details, null, 21, 0, true);
-                        ToolTipService.SetInitialShowDelay(cell, 100);
-                    }
-                    cells.Children.Add(Place(cell, m > 0 && m % 10 == 0 ? 1.5 : 0, 0, .5));
-                }
-                var hourLabel = Txt(label, 12, active, active ? Accent : Muted); hourLabel.Width = 30;
-                var row = Place(Pair(hourLabel, cells, 4, true), 0, 2, 6, 2);
-                hourLabels[h] = hourLabel;
-                hourRows[h] = row;
-                matrix.Children.Add(row);
-            }
-
-            if (slices.Count == 0)
-            {
-                var empty = store.Day(date).Unreadable ? "기록을 읽을 수 없어요." : "이날의 활동 기록이 없어요.";
-                matrix.Children.Add(Place(Center(Txt(empty, 13, false, Muted)), 0, 22));
-            }
-            double scroll = viewport.VerticalOffset;
-            if (viewport.Parent is Panel previous) previous.Children.Remove(viewport);
-            viewport.Content = matrix;
-            var title = Pair(Txt("시간대별 활동", 18, true), Txt(FullDate(date), 13, false, Muted));
-            var help = Txt("한 칸은 1분이에요. 칸을 눌러 1분 또는 이어진 구간을 수정하세요.", 13, false, Muted, true);
-            container.Child = Col(title, Place(Card(Col(bars, Place(legend, 5, 8)), 12), 0, 15),
-                Place(Txt("분 단위 기록", 15, true), 0, 19), slices.Count > 0 ? Place(help, 0, 6) : null, Place(viewport, 0, 12));
-            if (scroll > 0) viewport.ScrollToVerticalOffset(scroll);
-        }
-        Refresh();
-        if (selected >= 0)
-        {
-            void InitialScroll(object sender, RoutedEventArgs args)
-            {
-                viewport.Loaded -= InitialScroll;
-                int count = store.Slices(date).Select(s => s.Position / 60).Distinct().Count(h => h < selected);
-                viewport.ScrollToVerticalOffset(25 * count);
-            }
-            viewport.Loaded += InitialScroll;
-        }
-        return container;
-    }
-
-    void EditMinute(Window owner, DateOnly date, MinuteSlice[] values, List<MinuteSlice> daySlices, Action refresh)
-    {
-        var host = Dialog("분 단위 수정", 404);
-        host.Owner = owner;
         var contents = Box(null);
+        void Close() { if (choicePopup != null) choicePopup.IsOpen = false; }
         void Choose(MinuteSlice item)
         {
             var rows = daySlices.Where(s => s.App == item.App && s.Domain == item.Domain && s.Kind == item.Kind).ToArray();
@@ -379,9 +293,8 @@ internal sealed partial class Desk
             void SaveRange()
             {
                 if (!TryEdit(message, () => store.CorrectMinutes(date, whole ? start : item.Position, whole ? end - start + 1 : 1, selected, item))) return;
-                host.Close();
+                Close();
                 RecordsChanged();
-                refresh();
             }
             var save = Cmd("수정", SaveRange);
             save.IsDefault = true;
@@ -395,7 +308,7 @@ internal sealed partial class Desk
             var header = Pair(Txt(item.Name, 16, true, null, true), Txt(StudyStore.Clock(item.Position) + "   " + SliceDuration(item.Ms), 13, false, Muted));
             var span = rows.Where(s => s.Position >= start && s.Position <= end).Sum(s => s.Ms);
             var extend = Check($"{StudyStore.Clock(start)}–{StudyStore.Clock(end)} 전체 구간  ({SliceDuration(span)})", false, x => whole = x);
-            var buttons = Row(Cmd("취소", host.Close, false), Place(save, 6));
+            var buttons = Row(Cmd("취소", Close, false), Place(save, 6));
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
             contents.Child = Col(header, Rule(12), choice,
                 start != end ? Place(extend, 0, 9) : null, message, Place(buttons, 0, 16));
@@ -411,7 +324,6 @@ internal sealed partial class Desk
             }
             contents.Child = list;
         }
-        host.Content = Scroll(Box(contents, Paper, 0, 22));
-        host.ShowDialog();
+        ShowChoice(anchor, contents, 342, 18);
     }
 }

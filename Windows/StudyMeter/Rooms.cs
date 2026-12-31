@@ -19,24 +19,6 @@ internal sealed partial class Desk
         else { prefs.Room = id; Save(); lastRank.Clear(); }
         DrawSide(); UpdateTray();
     }
-    void SwitchRoom(Button anchor, StudyRoom? selected, bool popup)
-    {
-        var r = Roster;
-        var options = new List<(string, Action)>();
-        if (popup) options.Add(($"전체 멤버   {r.Count}명 공부 중", () => SelectRoom(null, true)));
-        foreach (var room in r.Rooms)
-        {
-            var count = popup ? r.InRoom(room.Id).Count(p => p.Studying) : room.Ids.Count;
-            options.Add(((selected?.Id == room.Id ? "✓  " : "") + room.Name + "    " + count + (popup ? "명 공부 중" : "명"), () => SelectRoom(room.Id, popup)));
-        }
-        if (!popup)
-        {
-            options.Add(("＋   스터디방 만들기", () => RoomForm(false)));
-            options.Add(("초대 코드로 참여", () => RoomForm(true)));
-            if (selected != null) options.Add((selected.Owner == r.Me ? "멤버 관리" : "멤버 보기", () => Manage(selected.Id)));
-        }
-        Options(anchor, options);
-    }
     // Only trim preferences after a confirmed snapshot. Until the first
     // response, or while offline, an empty list is not evidence of removal.
     void ReconcileAlerts()

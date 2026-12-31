@@ -1,11 +1,56 @@
 namespace StudyMeter;
 
-/// Synthetic input only. No device, real window, camera or account access.
-public static class SensorChecks
+public static partial class SensorChecks
 {
 #if METER_SENSOR_TEST
     public static void Main() => Run();
 #endif
+    // Explicit diagnostic only. Do not start StudySensors, a timer, a store,
+    // networking or any camera/OCR checks. Report no content or identifiers.
+    public static int CheckChatTitle(string folder)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var stop = deadline.Token;
+        bool available = false;
+        try
+        {
+            available = Task.Run(async () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    var front = DesktopForeground.Current;
+                    if (front.IsCurrent && front.AppId() == "chatgpt")
+                    {
+                        using var sample = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                        sample.CancelAfter(1700);
+                        try
+                        {
+                            if (WindowProbe.ChatAppTitle(front, sample.Token) != null &&
+                                !sample.IsCancellationRequested && front.IsCurrent) return true;
+                        }
+                        catch (Exception) { /* A provider can disappear during a window switch. */ }
+                    }
+                    await Task.Delay(800, stop);
+                }
+                return false;
+            }, stop).WaitAsync(stop).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException) { }
+        try
+        {
+            var directory = Directory.CreateDirectory(folder);
+            var output = Path.Combine(directory.FullName, "chat-title-check.json");
+            if (File.Exists(output) && File.GetAttributes(output).HasFlag(FileAttributes.ReparsePoint)) return 2;
+            File.WriteAllText(output, System.Text.Json.JsonSerializer.Serialize(new { titleAvailable = available }));
+            return available ? 0 : 1;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return 2;
+        }
+    }
+
+    // Synthetic input only. No device, real window, camera or account access.
     public static void Run()
     {
         int checks = 0;
@@ -87,6 +132,14 @@ public static class SensorChecks
         Check(WindowProbe.Parse("https://chatgpt.com:443/g/g-ab_cd/c/xx_12", "제목").Title == "제목", "secure route");
         Check(WindowProbe.Parse("chatgpt.com/c/abc", "메모 — Microsoft Edge").Title == "메모", "Edge heading");
         Check(WindowProbe.Parse("chatgpt.com/c/abc", "메모 — 프로필 — Microsoft Edge").Title == "메모", "Edge profile");
+        Check(WindowProbe.Parse("chatgpt.com/c/abc", "ChatGPT - Google Chrome", () => "자료구조").Title == "자료구조",
+            "generic Chrome caption reads the active document name");
+        Check(WindowProbe.Parse("chatgpt.com/g/g-study/c/abc", "ChatGPT — 프로필 — Microsoft Edge", () => "자료구조").Title == "자료구조",
+            "generic Edge caption reads the active document name");
+        Check(WindowProbe.Parse("chatgpt.com", "ChatGPT - Google Chrome", () => throw new InvalidOperationException()).Title == null,
+            "no document name on the homepage");
+        Check(ConversationTitle.Desktop("ChatGPT", "ChatGPT", "ChatGPT", () => "자료구조") == "자료구조",
+            "desktop selected conversation fallback");
         Check(WindowProbe.BrowserSession("Chrome", "chrome") && !WindowProbe.BrowserSession("Chrome", "msedge"), "Chrome media");
         Check(WindowProbe.BrowserSession("Microsoft.MicrosoftEdge", "msedge") &&
              !WindowProbe.BrowserSession("AnotherBrowser", "msedge"), "Edge media");

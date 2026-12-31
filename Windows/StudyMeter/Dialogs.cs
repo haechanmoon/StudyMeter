@@ -45,25 +45,6 @@ internal sealed partial class Desk
     {
         store.Flush(); Save(); Publish(); Draw(); UpdateTray();
     }
-    static void Options(FrameworkElement anchor, IEnumerable<(string label, Action action)> options)
-    {
-        var m = new ContextMenu
-        {
-            PlacementTarget = anchor,
-            Placement = PlacementMode.Bottom,
-            MinWidth = 164,
-            Padding = new(3),
-            FontFamily = Face,
-            Background = Paper,
-            BorderBrush = Stroke
-        };
-        foreach (var (label, action) in options)
-        {
-            var mi = new MenuItem { Header = Txt(label, 13.5), Padding = new(4, 7, 13, 7) };
-            mi.Click += (_, _) => action(); m.Items.Add(mi);
-        }
-        m.IsOpen = true;
-    }
     async Task Update(bool manual)
     {
         if (demo || leaving) return;

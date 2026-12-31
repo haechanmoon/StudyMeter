@@ -56,6 +56,14 @@ internal static class Launcher
         if (Updater.TryApply(args)) return 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         if (args is ["--ui-check", var folder]) return Desk.CheckUI(folder);
+        if (args is ["--check-chat-title", var reportFolder]) return SensorChecks.CheckChatTitle(reportFolder);
+        if (args is ["--taskbar-check", var taskbarFolder]) return Desk.CheckTaskbar(taskbarFolder);
+        if (args is ["--laptop-check", var output])
+        {
+            int overlay = Desk.CheckTaskbar(output);
+            int title = SensorChecks.CheckChatTitle(output);
+            return overlay | title;
+        }
         using var mutex = new Mutex(true, @"Local\StudyMeter.Windows.2", out bool first);
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StudyMeter.Activate.2");
         if (!first) { activate.Set(); return 0; }

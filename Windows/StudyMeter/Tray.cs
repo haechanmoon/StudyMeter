@@ -14,6 +14,7 @@ namespace StudyMeter;
 internal sealed partial class Desk
 {
     Forms.NotifyIcon? tray;
+    TaskbarStrip? strip;
     Window? trayPanel;
     Gdi.Point trayAnchor;
     long trayDismissed;
@@ -46,6 +47,9 @@ internal sealed partial class Desk
         trayMotion.Tick += TrayTick;
         UpdateTray();
         tray.Visible = true;
+        strip = new TaskbarStrip(OpenTray) { enabledMenu = () => menu.Show(Forms.Cursor.Position) };
+        strip.IsVisibleChanged += (_, _) => { if (!leaving) UpdateTray(); };
+        UpdateTray();
     }
 
     void ShowFromTray()
@@ -137,7 +141,8 @@ internal sealed partial class Desk
             trayImages.Clear();
             trayImages.Add(fresh);
         }
-        bool animate = count > 0 && Motion && sensors?.DesktopSuspended != true;
+        if (Ready) strip?.Set(store.Day(StudyStore.Today).Minutes, prefs.Running, count, sensors?.DesktopSuspended == true);
+        bool animate = strip?.IsVisible != true && count > 0 && Motion && sensors?.DesktopSuspended != true;
         trayMotion.IsEnabled = animate;
         if (!animate && trayFrame != 0) { trayFrame = 0; tray.Icon = trayImages[0]; }
         string hint = "StudyMeter  " + Duration(store.Day(StudyStore.Today).Minutes)
@@ -267,6 +272,7 @@ internal sealed partial class Desk
     {
         trayMotion.Stop();
         trayMotion.Tick -= TrayTick;
+        strip?.Close(); strip = null;
         trayPanel?.Close();
         trayPanel = null;
         trayRoomHost = trayHeading = null;

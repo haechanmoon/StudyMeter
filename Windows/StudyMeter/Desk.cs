@@ -22,6 +22,7 @@ internal sealed partial class Desk : Window
     readonly RoomClient? cloud;
     readonly bool demo;
     StudySensors? sensors;
+    int visibleHour = HourIndex;
     readonly DispatcherTimer minuteTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     readonly Grid shell = new();
     readonly Border sideSlot = new(), mainSlot = new();
@@ -111,8 +112,9 @@ internal sealed partial class Desk : Window
         minuteTimer.Tick += (_, _) =>
         {
             var d = StudyStore.Today;
-            if (d != today) { if (day == today) day = d; if (week == StudyStore.Monday(today)) week = StudyStore.Monday(d); today = d; Publish(); Draw(); }
-            if (Dark != IsDark()) { Dark = IsDark(); Draw(); }
+            if (d != today) { if (day == today) day = d; if (week == StudyStore.Monday(today)) week = StudyStore.Monday(d); today = d; ResetChartDetail(); Publish(); UpdateTray(); Draw(); }
+            if (visibleHour != HourIndex) { visibleHour = HourIndex; if (IsVisible && welcome == null && day == d) DrawMain(true); }
+            if (Dark != IsDark()) { Dark = IsDark(); Draw(); UpdateTray(); }
             if (prefs.AutoUpdate && Ready && DateTimeOffset.UtcNow - prefs.LastCheck > TimeSpan.FromHours(6)) _ = Update(false);
         };
         minuteTimer.Start();
@@ -207,6 +209,7 @@ internal sealed partial class Desk : Window
     }
     void Navigate(int index)
     {
+        ResetChartDetail();
         page = index; backToWeek = false; historyOffset = 0; day = StudyStore.Today; week = StudyStore.Monday(day); filter = StudyKind.Study;
         Draw(); Fade(mainSlot);
     }
@@ -223,6 +226,8 @@ internal sealed partial class Desk : Window
     }
     void DrawMain(bool keepHeader = false)
     {
+        if (keepHeader && choicePopup?.IsOpen == true) { redrawAfterChoice = true; return; }
+        if (keepHeader && DeferActivityRefresh()) return;
         // The retained calendar must never keep the previous page attached.
         if (heatSlot != null) { heatSlot.Child = null; heatSlot = null; }
         if (welcome is int step)
@@ -339,13 +344,13 @@ internal sealed partial class Desk : Window
             var now = StudyStore.Monday(today);
             var newWeek = shift == 0 ? now : week.AddDays(7 * shift);
             if (newWeek < min || newWeek > now) return;
-            week = newWeek;
+            ResetChartDetail(); week = newWeek;
         }
         else
         {
             var newDay = shift == 0 ? today : day.AddDays(shift);
             if (newDay < min || newDay > today) return;
-            day = newDay;
+            ResetChartDetail(); day = newDay;
             if (page == 0 && day != today) page = 1;
             ShowHeatDate();
         }
@@ -385,6 +390,7 @@ internal sealed partial class Desk : Window
         {
             if (picker.SelectedDate is DateTime d && d.Year > 1)
             {
+                ResetChartDetail();
                 if (page == 2) week = StudyStore.Monday(DateOnly.FromDateTime(d)); else { day = DateOnly.FromDateTime(d); if (page == 0 && day != today) page = 1; ShowHeatDate(); }
                 w.Close(); Draw();
             }

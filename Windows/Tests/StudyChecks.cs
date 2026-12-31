@@ -44,6 +44,7 @@ public static class StudyChecks
             RuleEditing(Path.Combine(root,"rules"));
             Timing(Path.Combine(root,"timing"));
             Conversations(Path.Combine(root,"titles"));
+            ForegroundTitles(Path.Combine(root,"foreground-titles"));
             RetryTitles(Path.Combine(root,"title-retry"));
             Corrections(Path.Combine(root,"corrections"));
             Statistics(Path.Combine(root,"stats"));
@@ -242,6 +243,80 @@ public static class StudyChecks
             "ChatGPT","새 채팅","(1) Settings","temporary chat (1)","임시 채팅",new string('x',5000)})
             Verify(StudyStore.CleanChatTitle(secret)==null,"discard sensitive or generic title");
         Verify(StudyStore.CleanChatTitle("(2+) ChatGPT - 인덱스\n정리")=="인덱스 정리","title cleanup");
+    }
+
+    private static void ForegroundTitles(string path)
+    {
+        const string route = "https://chatgpt.com/c/abc-private?query=secret#fragment";
+        const string first = "인덱스 설계", second = "Private threading notes";
+        int reads = 0;
+        string ReadTitle() { reads++; return first; }
+        foreach (string address in new[]{"http://chatgpt.com/c/abc","https://chatgpt.com:8443/c/abc",
+            "https://chatgpt.com.example.org/c/abc","https://chatgpt.com@evil.org/c/abc","https://chatgpt.com",
+            "chatgpt.com/?url=/c/abc","chatgpt.com/share/abc","chatgpt.com/g/g-room","chatgpt.com/g/../c/abc",
+            "chatgpt.com/%63/abc","chatgpt.com/c/a%2Fb","chatgpt.com/c/abc/other","chatgpt.com/#/c/abc"})
+            Verify(ConversationTitle.Browser(address,"ChatGPT - Google Chrome",ReadTitle)==null,
+                "web title requires exact conversation route");
+        foreach (string ignored in new[]{"InPrivate","시크릿 모드","새 채팅","임시 채팅","Settings","Log in",
+            "chatgpt.com/c/abc","https://example.org/secret",""})
+        {
+            Verify(ConversationTitle.Browser(route,ignored,ReadTitle)==null,"private or placeholder browser caption");
+            Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT",ignored)==null,"private or placeholder document");
+            if (ignored.Length > 0)
+                Verify(ConversationTitle.Desktop(ignored,"ChatGPT",first)==null,"blocked window overrides document");
+        }
+        Verify(reads==0,"no document fallback outside a confirmed conversation");
+        string? edge = ConversationTitle.Browser("chat.openai.com/g/g-topic/c/id?url=https://example.org",
+            second+" — 프로필 — Microsoft\u200b Edge", ReadTitle);
+        Verify(edge==second && reads==0,"Edge profile stripped without document probe");
+        string? chrome = ConversationTitle.Browser(route,"ChatGPT - Google Chrome",ReadTitle);
+        Verify(chrome==first && reads==1,"generic Chrome caption uses document title");
+        Verify(ConversationTitle.Browser(route,"ChatGPT — 프로필 — Microsoft Edge",ReadTitle)==first && reads==2,
+            "generic Edge caption uses document title");
+        string? app = ConversationTitle.Desktop("ChatGPT","ChatGPT","(1) ChatGPT - "+first);
+        Verify(app==first,"desktop webview title");
+        Verify(ConversationTitle.Desktop("ChatGPT",second+" - ChatGPT",null)==second,"accessible window name");
+        Verify(ConversationTitle.Desktop(first+" - ChatGPT","ChatGPT",first)==first,"matching native and web title");
+        Verify(ConversationTitle.Desktop(first,"ChatGPT",second)==null,"conflicting title transition");
+        Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT","ChatGPT")==null,"no invented title");
+        int selected = 0;
+        string ReadSelection() { selected++; return first; }
+        Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT","ChatGPT",ReadSelection)==first && selected==1,
+            "selected history item can resolve a generic app shell");
+        Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT",second,ReadSelection)==second && selected==1,
+            "no history query when document title is available");
+        foreach (string ignored in new[]{"새 채팅","임시 채팅","temporary chat","Settings","설정","로그인","InPrivate",
+            "https://chatgpt.com/c/id"})
+        {
+            Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT",ignored,ReadSelection)==null && selected==1,
+                "no history query from a non-conversation surface");
+            Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT",null,()=>ignored)==null,
+                "selected name must also pass the privacy filter");
+        }
+        Verify(ConversationTitle.Desktop("","",null,ReadSelection)==null && selected==1,
+            "missing app labels cannot trigger history inspection");
+
+        // Reversible fixture, distinct from the Windows account protection used in production.
+        static byte[] Fixture(byte[] input) => input.Select(x => (byte)(x ^ 0xA5)).ToArray();
+        using (var store = new StudyStore(path,Fixture,Fixture))
+        {
+            Capture(store,Monday,0,10_000,new("ChatGPT",AppId:"chatgpt"));
+            Capture(store,Monday,0,20_000,new("ChatGPT",ChatTitle:app,AppId:"chatgpt"),10_000);
+            Capture(store,Monday,0,30_000,new("Google Chrome",route,chrome,AppId:"chrome"),30_000);
+            Capture(store,Monday,1,30_000,new("Microsoft Edge","chat.openai.com",edge,AppId:"msedge"));
+            Capture(store,Monday,1,30_000,new("Codex",ChatTitle:"private filename",AppId:"codex"),30_000);
+        }
+        var text = File.ReadAllText(Directory.GetFiles(Path.Combine(path,"Days")).Single());
+        Verify(!text.Contains("private",StringComparison.OrdinalIgnoreCase) && !text.Contains("secret") &&
+            !text.Contains("https://") && !text.Contains(first),"foreground labels and URLs stay out of the ledger");
+        using var reopened = new StudyStore(path,Fixture,Fixture);
+        var day = reopened.Day(Monday);
+        Verify(day.Chats.Single(x => x.Title==first).Ms==50_000 && day.Chats.Single(x => x.Title==second).Ms==30_000,
+            "web and app titles survive local restart");
+        Verify(day.Chats.Single(x => x.Title=="제목 미확인").Ms==10_000,"never backfill a missing title");
+        Verify(day.Activities.Single(x => x.App=="Codex" && x.Kind==StudyKind.Study).Ms==30_000 &&
+            day.Activities.Single(x => x.IsChat).Ms==90_000 && day.Minutes==2,"Codex remains separate study time");
+        Verify(day.Chats.SequenceEqual(reopened.Week(Monday).Chats),"week preserves local title grouping");
     }
 
     private static void RetryTitles(string path)

@@ -13,7 +13,7 @@ public sealed class StudySensors : IDisposable
     CancellationTokenSource windowScope = new();
     CancellationTokenSource? cameraScope;
     DesktopForeground foreground;
-    Task? browserProbe, ocrProbe;
+    Task? browserProbe, browserProvider, chatProvider, ocrProbe;
     long lastSample, lastCamera, lastOcr, generation, waitingForPage;
     int browserErrors, sampleInterval = 2000;
     bool? present;
@@ -245,7 +245,8 @@ public sealed class StudySensors : IDisposable
         if (browser || appId == "chatgpt")
         {
             if (switched) waitingForPage = now;
-            if (browserProbe == null || browserProbe.IsCompleted)
+            var provider = browser ? browserProvider : chatProvider;
+            if (browserProbe is not { IsCompleted: false } && provider is not { IsCompleted: false })
                 browserProbe = ReadAsync(front, appId, generation, idle, windowScope.Token);
             else if (waitingForPage != 0)
                 lastSample = 0; // Previous window is still releasing its UIA provider.
@@ -279,10 +280,24 @@ public sealed class StudySensors : IDisposable
         timeout.CancelAfter(1700);
         try
         {
-            read = await Task.Run(() => id == "chatgpt"
-                ? new WindowProbe.Page("", WindowProbe.ChatAppTitle(front))
-                : WindowProbe.ReadPage(front, timeout.Token), timeout.Token);
-            timeout.Token.ThrowIfCancellationRequested();
+            // Cancellation cannot interrupt an in-flight UIA COM call. Limit
+            // both the wait and the number of outstanding provider threads.
+            // A wedged ChatGPT provider must not disable browser detection.
+            var token = timeout.Token;
+            var provider = Task.Run(() =>
+            {
+                try
+                {
+                    return id == "chatgpt"
+                        ? new WindowProbe.Page("", WindowProbe.ChatAppTitle(front, token))
+                        : WindowProbe.ReadPage(front, token);
+                }
+                catch (Exception) { return WindowProbe.Page.NoAccess; }
+            }, token);
+            if (id == "chatgpt") chatProvider = provider;
+            else browserProvider = provider;
+            read = await provider.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
             if (id != "chatgpt" && !cameraEnabled && idle >= 180 && WindowProbe.Academy(read.Domain))
             {
                 try { video = await WindowProbe.LecturePlayingAsync(id, timeout.Token); }

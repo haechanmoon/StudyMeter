@@ -20,7 +20,7 @@ internal sealed partial class Desk
         try
         {
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-            SensorChecks.Run(); OfflineOcr.Verify(); Console.WriteLine("PASS local OCR, Korean + English bitmap recognition");
+            SensorChecks.Run(); SensorChecks.CheckChatNavigation(); OfflineOcr.Verify(); Console.WriteLine("PASS local OCR, Korean + English bitmap recognition");
             var window = new Desk(scratch.FullName, true);
             window.ShowInTaskbar = false;
             window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -172,7 +172,7 @@ internal sealed partial class Desk
             Shot(theme + "-alerts", RoomPreferencesView(this), 448);
             Shot(theme + "-rules", Box(SitesView(this), Paper, 0, 22), 524);
             Shot(theme + "-minutes", Box(MinuteView(day), Paper, 0, 22), 766);
-            Shot(theme + "-edit", Box(EditView(this, day, stats.Activities.First(a => !a.IsChat)), Paper, 0, 22), 424);
+            Shot(theme + "-edit", ActivityEditorPreview(day, stats.Activities.First(a => !a.IsChat)), 330);
             Shot(theme + "-create", Box(RoomFormView(this, false), Paper, 0, 24), 408);
             Shot(theme + "-join", Box(RoomFormView(this, true), Paper, 0, 24), 408);
         }
@@ -188,6 +188,9 @@ internal sealed partial class Desk
         Require(scrolling.VerticalOffset > 0 && bar?.Track?.Thumb != null, "scroll and drag thumb");
         CheckProfileMotion(motionFolder);
         CheckRoomMotion(motionFolder);
+        CheckCharts(name => Shot(name));
+        CheckWindowsControls((name, element, width) => Shot(name, element, width));
+        CheckActivityUI((name, element, width) => Shot(name, element, width));
         var costs = new List<double>();
         List<double>[] pages = [[], [], []];
         for (int i = 0; i < 100; i++)
@@ -225,6 +228,9 @@ internal sealed partial class Desk
         Dark = !Dark; day = today; page = 0; DrawMain();
         Require(heatSlot == null && heatCalendars.All(c => c?.Grid.Parent == null), "calendar detached");
         File.WriteAllLines(Path.Combine(destination, "checks.txt"), [
+            "Menus: study filters, room and tray icons, time strip spacing at 100-250% scales.",
+            "Activities: anchored corrections, source and date changes, private chat metadata, unclassified and return.",
+            "Plots: category totals and instant hour hover, inline minutes, calendar and week navigation.",
             "Onboarding: skip, back, persist progress, camera and OCR off, confirm, start and stop.",
             "Tier: 200ms hover, intermediate animation, reverse, leave, pin/unpin, reduced motion.",
             "Rooms: 100 rapid passes, member hover, room switching, 42 native icon frames, ranks, dates, navigation.",
