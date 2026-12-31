@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup>
+   <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+   <EnableWindowsTargeting>true</EnableWindowsTargeting>
+   <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+   <UseWPF>true</UseWPF>
+   <UseWindowsForms>true</UseWindowsForms>
+   <OutputType>WinExe</OutputType>
+   <StartupObject>StudyMeter.Launcher</StartupObject>
+   <ApplicationManifest>app.manifest</ApplicationManifest>
+   <ApplicationIcon>Assets/StudyMeter.ico</ApplicationIcon>
+ </PropertyGroup>
+ <ItemGroup>
+   <Using Remove="System.Drawing;System.Windows.Forms"/>
+   <Using Include="System.IO;System.Net.Http"/>
+   <ProjectReference Include="../Core/StudyMeter.Core.csproj"/>
+   <Resource Include="Assets/StudyMeter.ico"/>
+   <Resource Include="Assets/Fonts/*.otf"/>
+   <Resource Include="Assets/Fonts/OFL.txt"/>
+   <Resource Include="../../Resources/TierCrests/*.png" Link="Assets/TierCrests/%(Filename)%(Extension)"/>
+   <EmbeddedResource Condition="Exists('../../Resources/MeterCloud.plist')" Include="../../Resources/MeterCloud.plist" LogicalName="StudyMeter.Cloud"/>
+ </ItemGroup>
+</Project>

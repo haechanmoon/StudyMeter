@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>StudyMeter</AssemblyName>
+    <AssemblyTitle>StudyMeter disposable update fixture</AssemblyTitle>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <!-- Link just the production updater and signed envelope verifier. No app,
+       release key, profile, network, database or sensor code is included. -->
+  <ItemGroup>
+    <Compile Include="../StudyMeter/Update/Updater.cs" Link="Updater.cs" />
+    <Compile Include="../Core/Update/WindowsRelease.cs" Link="WindowsRelease.cs" />
+  </ItemGroup>
+</Project>

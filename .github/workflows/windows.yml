@@ -1,0 +1,53 @@
+name: StudyMeter Windows
+on:
+  push:
+    branches: [windows]
+    paths:
+      - 'Windows/**'
+      - '.github/workflows/windows.yml'
+      - 'Resources/TierCrests/**'
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Tracking, room protocol and signed releases
+        run: dotnet run --project Windows/Tests -c Release
+      - name: Self-contained WPF executable
+        run: dotnet publish Windows/StudyMeter -c Release -r win-${{ matrix.arch }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o app
+      - name: Launch, render and exercise UI with synthetic data
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\app\StudyMeter.exe -ArgumentList '--ui-check','shots' -NoNewWindow -PassThru
+          if (-not $p.WaitForExit(180000)) { throw 'Window did not complete' }
+          if (Test-Path shots/failure.txt) { Get-Content shots/failure.txt }
+          if ($p.ExitCode -ne 0 -or !(Test-Path shots/PASS.txt)) { throw "Smoke failed ($($p.ExitCode))" }
+          Get-Content shots/PASS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.arch }}
+          path: shots
+          retention-days: 2
+      - name: Signed replacement and rollback
+        if: always() && matrix.arch == 'x64'
+        run: pwsh -NoProfile -File Windows/UpdateSmoke/Run.ps1

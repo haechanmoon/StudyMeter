@@ -1,0 +1,10 @@
+bin/
+obj/
+out/
+*.user
+*.log
+*.pfx
+*.pem
+*.key
+*.local.json
+TestResults/
