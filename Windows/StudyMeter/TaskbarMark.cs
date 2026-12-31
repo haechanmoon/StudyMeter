@@ -15,6 +15,7 @@ internal sealed class TaskbarMark : FrameworkElement
     public bool IsBook { get; init; }
     public bool Running { get; init; }
     int frame;
+    internal int PaintedFrame { get; private set; }
     public int Frame
     {
         get => frame;
@@ -27,6 +28,7 @@ internal sealed class TaskbarMark : FrameworkElement
 
     protected override void OnRender(DrawingContext c)
     {
+        PaintedFrame = frame;
         if (IsBook) c.DrawGeometry(Running ? InkBrush : null, Running ? null : new Pen(InkBrush, 1.25), book);
         else c.DrawGeometry(InkBrush, null, writing[frame]);
     }

@@ -84,11 +84,17 @@ internal sealed partial class Desk
                 UseLayoutRounding = true,
                 FontFamily = Face
             };
+            panel.IsVisibleChanged += (_, _) => strip?.Highlight(panel.IsVisible);
             panel.Deactivated += (_, _) =>
             {
                 if (!leaving && panel.IsVisible) { trayDismissed = Environment.TickCount64; HideTray(); }
             };
-            panel.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; HideTray(); } };
+            panel.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    if (choicePopup?.IsOpen == true) choicePopup.IsOpen=false;
+                    else HideTray();
+                } };
             panel.SizeChanged += (_, _) => { if (panel.IsVisible) PlaceTray(panel); };
         }
         if (demo) { trayPanel.Left = Left; trayPanel.Top = Top; trayPanel.ShowActivated = false; }

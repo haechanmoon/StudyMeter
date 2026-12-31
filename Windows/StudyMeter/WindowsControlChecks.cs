@@ -22,12 +22,14 @@ internal sealed partial class Desk
         var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         var observations = new List<(long ms, int frame, TaskbarStrip.Metrics area)>();
         var states = new HashSet<string>();
-        int shots = 0;
+        int shots = 0, expected=0, visible=0;
+        var captures = new List<byte[]>();
         tick.Tick += (_,_) =>
         {
             var area = strip.MeasureStrip();
             long ms = clock.ElapsedMilliseconds;
             states.Add(strip.State);
+            if (ms>=2000) { expected++; if (area.OnTop) visible++; }
             if (area.OnTop && area.Width > 0)
             {
                 observations.Add((ms,strip.CurrentFrame,area));
@@ -36,6 +38,9 @@ internal sealed partial class Desk
                     var dpi = VisualTreeHelper.GetDpi(strip);
                     var image = new RenderTargetBitmap(area.Width,area.Height,dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
                     image.Render((Visual)strip.Content);
+                    byte[] pixels=new byte[area.Width*area.Height*4];
+                    image.CopyPixels(pixels,area.Width*4,0);
+                    captures.Add(pixels);
                     var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(image));
                     using var output = File.Create(Path.Combine(folder, $"strip-{shots++}.png"));
                     png.Save(output);
@@ -55,8 +60,10 @@ internal sealed partial class Desk
             o.area.Y>=o.area.BarTop && o.area.Y+o.area.Height<=o.area.BarBottom);
         int poses=observations.Select(o=>o.frame).Distinct().Count();
         var gaps=observations.Zip(observations.Skip(1),(a,b)=>b.ms-a.ms).Order().ToArray();
-        bool ok=inside && observations.Count>60 && (!Motion || poses>=36);
-        var report = new { ok, states, motion=Motion, poses, samples=observations.Count,
+        bool painted=captures.Count==3 && captures.All(frame=>frame.Where((_,i)=>i%4==3).Count(a=>a>100)>40);
+        bool changed=painted && captures.Skip(1).Any(frame=>!frame.SequenceEqual(captures[0]));
+        bool ok=inside && painted && expected>60 && visible>=expected*.95 && (!Motion || (poses>=36 && changed));
+        var report = new { ok, states, motion=Motion, painted, changed, visible, expected, poses, samples=observations.Count,
             p95ms=gaps.Length>0?gaps[(int)(.95*(gaps.Length-1))]:0, inside, last };
         File.WriteAllText(Path.Combine(folder,"strip.json"),JsonSerializer.Serialize(report));
         return ok ? 0 : 1;

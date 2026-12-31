@@ -67,12 +67,11 @@ internal static class WindowProbe
     // foreground root. Never request a field name/value, selected text or
     // document body. Only the outer web document can supply
     // a title, never an iframe, a prompt or a nested dialog.
-    static bool TryFocusedDocument(DesktopForeground front, AutomationElement root,
+    static bool TryFocusedDocument(DesktopForeground front, AutomationElement root, AutomationElement? item,
         CancellationToken cancel, out string? name)
     {
         name = null;
         if (cancel.IsCancellationRequested || !front.IsCurrent) return false;
-        var item = AutomationElement.FocusedElement;
         AutomationElement? document = null;
         for (int depth = 0; item != null && depth < 48; depth++)
         {
@@ -98,6 +97,24 @@ internal static class WindowProbe
     static Condition Matches(AutomationProperty property, params object[] values) =>
         new OrCondition(values.Select(value => new PropertyCondition(property, value)).ToArray());
 
+    // UIA_AriaPropertiesPropertyId. Some managed UIA versions expose no
+    // property for it. In that case rely on an explicit current-page status.
+    static Condition CurrentLink()
+    {
+        const int AriaProperties = 30102;
+        Condition current = Matches(AutomationElement.ItemStatusProperty, "Current page", "현재 페이지");
+        try
+        {
+            if (AutomationProperty.LookupById(AriaProperties) is { } aria)
+                current = new OrCondition(current, Matches(aria, "current=page", "current=true"));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            // Older clients can reject an unknown property during lookup.
+        }
+        return new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink), current);
+    }
+
     // Some app versions expose a constant window/document name but mark a
     // conversation as selected in the history navigation. Restrict the query
     // to a specific history container. No text elements, general headings,
@@ -114,11 +131,12 @@ internal static class WindowProbe
             new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
         if (history == null || !active()) return null;
 
-        var selected = history.FindAll(TreeScope.Descendants, new AndCondition(
+        var marked = new OrCondition(new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true), CurrentLink());
+        var selection = new AndCondition(
             Matches(AutomationElement.ControlTypeProperty, ControlType.ListItem, ControlType.TreeItem,
                 ControlType.TabItem, ControlType.Hyperlink),
-            new PropertyCondition(SelectionItemPattern.IsSelectedProperty, true),
-            new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+            marked, new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+        var selected = history.FindAll(TreeScope.Descendants, selection);
         if (selected.Count != 1 || !active()) return null;
         var current = selected[0];
         if (current.Current.IsPassword || current.Current.IsOffscreen) return null;
@@ -131,7 +149,7 @@ internal static class WindowProbe
         }
         if (!active()) return null;
         string name = current.Current.Name;
-        return active() && current.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty) is true &&
+        return active() && current.FindFirst(TreeScope.Element, selection) != null &&
             !current.Current.IsOffscreen && current.Current.Name == name ? name : null;
     }
 
@@ -141,11 +159,17 @@ internal static class WindowProbe
         string caption = Caption(front.Window);
         if (PrivateCaption(caption)) return null;
         var root = AutomationElement.FromHandle(front.Window);
-        if (root == null || root.Current.ProcessId != front.Pid || root.Current.IsOffscreen) return null;
+        if (root == null || root.Current.ProcessId != front.Pid || root.Current.IsOffscreen ||
+            root.Current.ClassName == "#32770") return null; // Windows common dialog
         string window = root.Current.Name;
-        if (PrivateCaption(window) || !TryFocusedDocument(front, root, cancel, out var document)) return null;
+        if (PrivateCaption(window) || cancel.IsCancellationRequested || !front.IsCurrent) return null;
+        var focus = AutomationElement.FocusedElement;
+        string? document = null;
+        // A provider may temporarily expose the window but no focused element.
+        // Keep a verified window title, without inspecting child controls.
+        if (focus != null && !TryFocusedDocument(front, root, focus, cancel, out document)) return null;
         var title = ConversationTitle.Desktop(caption, window, document,
-            () => SelectedConversation(root, () => !cancel.IsCancellationRequested && front.IsCurrent));
+            focus == null ? null : () => SelectedConversation(root, () => !cancel.IsCancellationRequested && front.IsCurrent));
         return !cancel.IsCancellationRequested && front.IsCurrent && Caption(front.Window) == caption &&
             root.Current.Name == window ? title : null;
     }
@@ -209,7 +233,7 @@ internal static class WindowProbe
             return Page.NoAccess;
         var original = value.Current.Value;
         var result = Parse(original, caption, () =>
-            TryFocusedDocument(front, root, cancel, out var document) ? document : null);
+            TryFocusedDocument(front, root, AutomationElement.FocusedElement, cancel, out var document) ? document : null);
         if (cancel.IsCancellationRequested || !front.IsCurrent || address.Current.HasKeyboardFocus ||
             value.Current.Value != original || Caption(front.Window) != caption) return Page.Unknown;
         return result;

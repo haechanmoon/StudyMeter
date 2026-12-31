@@ -18,7 +18,11 @@ internal sealed partial class Desk
     // to its original button, even on a monitor with a different scale.
     void ShowChoice(FrameworkElement anchor, FrameworkElement content, double width, double inset = 7)
     {
-        if (choicePopup != null) choicePopup.IsOpen = false;
+        if (choicePopup is { IsOpen:true } current)
+        {
+            current.IsOpen=false;
+            if (current.PlacementTarget==anchor) return;
+        }
         var owner = Window.GetWindow(anchor);
         var sheet = Card(content, inset);
         sheet.Width = width;
@@ -59,9 +63,18 @@ internal sealed partial class Desk
                 b.MoveFocus(new TraversalRequest(e.Key == Key.Up ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
             }
         };
-        bool keyboard = Keyboard.FocusedElement == anchor && !anchor.IsMouseOver;
+        // Outside clicks release capture on mouse-down. Ignore the matching
+        // click on the same trigger so it doesn't immediately reopen.
+        p.AddHandler(Mouse.PreviewMouseDownOutsideCapturedElementEvent, new MouseButtonEventHandler((_, e) =>
+        {
+            if (e.ChangedButton!=MouseButton.Left || !anchor.IsLoaded) return;
+            if (!new Rect(anchor.RenderSize).Contains(e.GetPosition(anchor))) return;
+            e.Handled = true;
+            p.IsOpen = false;
+            anchor.Focus();
+        }), true);
         p.Opened += (_, _) => {
-            if (keyboard) sheet.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            if (p.IsOpen) sheet.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         };
         p.IsOpen = true;
     }

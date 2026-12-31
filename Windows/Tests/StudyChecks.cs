@@ -276,6 +276,18 @@ public static class StudyChecks
         string? app = ConversationTitle.Desktop("ChatGPT","ChatGPT","(1) ChatGPT - "+first);
         Verify(app==first,"desktop webview title");
         Verify(ConversationTitle.Desktop("ChatGPT",second+" - ChatGPT",null)==second,"accessible window name");
+        Verify(ConversationTitle.Desktop(first+" - ChatGPT","ChatGPT",null)==first,"native caption without UIA focus");
+        foreach (string generic in new[]{"ChatGPT - ChatGPT","ChatGPT — ChatGPT","ChatGPT 4o","ChatGPT 5.2 Thinking"})
+            Verify(ConversationTitle.Desktop(generic,"ChatGPT",first)==first &&
+                ConversationTitle.Desktop("ChatGPT",generic,null)==null,"ignore generic shell decoration");
+        foreach (string dialog in new[]{"Sign in","로그인하기","Sign in - Google Accounts","파일 열기","Open","다른 이름으로 저장",
+            "Save As","(1) (2) (3) Settings"})
+        {
+            Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT",dialog,()=>first)==null,"no dialog in place of a document title");
+            Verify(ConversationTitle.Desktop(dialog+" - ChatGPT","ChatGPT",null,()=>first)==null,"dialog blocks selection fallback");
+        }
+        Verify(ConversationTitle.Desktop("(1) (2) (3) "+first,"ChatGPT",null)==first,"badge cleanup stable before saving");
+        Verify(StudyStore.CleanChatTitle("Sign in")=="Sign in","existing encrypted title maps retain their prior validation");
         Verify(ConversationTitle.Desktop(first+" - ChatGPT","ChatGPT",first)==first,"matching native and web title");
         Verify(ConversationTitle.Desktop(first,"ChatGPT",second)==null,"conflicting title transition");
         Verify(ConversationTitle.Desktop("ChatGPT","ChatGPT","ChatGPT")==null,"no invented title");

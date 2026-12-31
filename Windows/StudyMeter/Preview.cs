@@ -173,8 +173,8 @@ internal sealed partial class Desk
             Shot(theme + "-rules", Box(SitesView(this), Paper, 0, 22), 524);
             Shot(theme + "-minutes", Box(MinuteView(day), Paper, 0, 22), 766);
             Shot(theme + "-edit", ActivityEditorPreview(day, stats.Activities.First(a => !a.IsChat)), 330);
-            Shot(theme + "-create", Box(RoomFormView(this, false), Paper, 0, 24), 408);
-            Shot(theme + "-join", Box(RoomFormView(this, true), Paper, 0, 24), 408);
+            Shot(theme + "-create", Box(RoomFormView(this, false), Paper, 0, 24), 414);
+            Shot(theme + "-join", Box(RoomFormView(this, true), Paper, 0, 24), 414);
         }
         railHidden = false; weekRanks = false; page = 0; Draw(); UpdateLayout();
         var motionFolder = Directory.CreateDirectory(Path.Combine(destination, "motion")).FullName;

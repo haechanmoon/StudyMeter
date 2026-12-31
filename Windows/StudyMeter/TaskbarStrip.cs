@@ -52,10 +52,21 @@ internal sealed class TaskbarStrip : Window
     Area? cached;
     (int minutes, bool running, int peers, bool dark)? rendered;
     int minutes, count;
-    bool running;
+    bool running, pinned;
+    internal void Highlight(bool active)
+    {
+        pinned = active;
+        UpdateTint();
+    }
+    void UpdateTint()
+    {
+        canvas.Background = pinned || canvas.IsMouseOver
+            ? new SolidColorBrush(Color.FromArgb(rendered?.dark==true ? (byte)30 : (byte)98,255,255,255))
+            : Brushes.Transparent;
+    }
     internal int Samples { get; private set; }
     internal string State { get; private set; } = "starting";
-    internal int CurrentFrame => writer?.Frame ?? 0;
+    internal int CurrentFrame => writer?.PaintedFrame ?? 0;
     internal record struct Area(nint Bar, int Start, int End, int Top, int Bottom, int Dpi);
     internal readonly record struct Metrics(bool OnTop, int X, int Y, int Width, int Height, int GapStart, int GapEnd, int BarTop, int BarBottom, int Dpi);
     internal Metrics MeasureStrip()
@@ -81,8 +92,8 @@ internal sealed class TaskbarStrip : Window
         // must not minimize this label or transfer foreground input to it.
         Content = canvas;
         canvas.Cursor = Cursors.Hand;
-        canvas.MouseEnter += (_,_) => canvas.Background = new SolidColorBrush(Color.FromArgb(35,150,155,164));
-        canvas.MouseLeave += (_,_) => canvas.Background = Brushes.Transparent;
+        canvas.MouseEnter += (_,_) => UpdateTint();
+        canvas.MouseLeave += (_,_) => UpdateTint();
         canvas.MouseLeftButtonUp += (_,e) => { e.Handled=true; click(); };
         canvas.MouseRightButtonUp += (_,e) => { e.Handled=true; enabledMenu?.Invoke(); };
         SourceInitialized += (_,_) =>
@@ -110,8 +121,8 @@ internal sealed class TaskbarStrip : Window
         if (closed) return;
         bool changed = suspended != sleep || count != peers || minutes != time || on != running;
         suspended = sleep; count = peers; minutes = time; running = on;
-        if (!poll.IsEnabled) { poll.Start(); Locate(); }
-        else if (changed) Locate();
+        if (!poll.IsEnabled) { poll.Start(); Dispatcher.InvokeAsync(Locate); }
+        else if (changed) Dispatcher.InvokeAsync(Locate);
     }
     void Suppress(string reason)
     {
@@ -192,25 +203,40 @@ internal sealed class TaskbarStrip : Window
                 lastProbe=now; checking=true;
                 try
                 {
-                    cached=await Task.Run(()=>ReadGap(bar,b,end,dpi));
+                    var fresh=await Task.Run(()=>ReadGap(bar,b,end,dpi));
+                    if (closed || suspended) return;
+                    if (Environment.TickCount64-now>3000) { cached=null; Suppress("layout expired"); return; }
+                    cached=fresh;
                     lastPass=Environment.TickCount64;
                 }
                 finally { checking=false; }
                 if (closed || suspended) return;
                 if (cached==null) { Suppress("gap unavailable"); return; }
+                // Reevaluate shell, foreground window and DPI after the asynchronous read.
+                lastProbe=lastPass;
+                _ = Dispatcher.InvokeAsync(Locate);
+                return;
             }
             if (cached is not Area a || now-lastPass>6000) { Suppress("waiting for layout"); return; }
             bool dark = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",1) is 0;
             if (rendered != (minutes,running,count,dark))
             {
+                bool changingPeers = rendered is { } previous && previous.peers!=count;
                 rendered=(minutes,running,count,dark);
+                UpdateTint();
                 var label = TaskbarMark.Label(minutes,running,count,dark,out writer);
                 label.Measure(new Size(double.PositiveInfinity,32)); label.HorizontalAlignment=HorizontalAlignment.Center;
                 canvas.Child=label;
+                if (changingPeers && count>0)
+                {
+                    Fade(label.Children[3],.20);
+                    if (writer!=null) Fade(writer,.20);
+                }
                 AutomationProperties.SetName(canvas,Duration(minutes)+(count>0 ? $" · 멤버 {count}명 공부 중":""));
             }
             var bounds=Layout(a,((StackPanel)canvas.Child).DesiredSize.Width);
             if (bounds.IsEmpty) { Suppress("no room"); return; }
+            if (IsVisible && WindowState==WindowState.Minimized) WindowState=WindowState.Normal;
             if (!IsVisible)
             {
                 Left = bounds.Left*96d/dpi; Top = bounds.Top*96d/dpi; Width=bounds.Width*96d/dpi; Height=bounds.Height*96d/dpi;

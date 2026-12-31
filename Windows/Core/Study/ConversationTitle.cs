@@ -19,10 +19,34 @@ public static class ConversationTitle
     // A generic application label can coexist with a useful UIA title.
     // A login, settings, temporary chat or URL label cannot be overridden.
     static bool Generic(string label) => Regex.IsMatch(label,
-        @"^(?:\(\d+\+?\)\s*)?(?:ChatGPT(?: Plus| Desktop)?|OpenAI|(?:www\.)?(?:chatgpt\.com|chat\.openai\.com))$",
+        @"^(?:\(\d+\+?\)\s*)?(?:ChatGPT(?: Plus| Desktop| [0-9]+(?:\.[0-9]+)?[o]?(?: Thinking| Instant| Pro)?)?|OpenAI|(?:www\.)?(?:chatgpt\.com|chat\.openai\.com))(?:\s+[-–—|·]\s+ChatGPT)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     static string Label(string? text) => (text ?? "").Replace("\u200b", "").Trim();
+
+    // Only filter incoming UI labels here. The validity of an old encrypted
+    // dictionary must not depend on new application-specific placeholders.
+    static readonly HashSet<string> DialogLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Sign in", "Sign in to ChatGPT", "Log in to ChatGPT", "Login", "Sign in - Google Accounts",
+        "Welcome to ChatGPT", "회원가입", "회원 가입", "로그인하기", "ChatGPT에 로그인",
+        "Open", "Open file", "Save", "Save as", "열기", "파일 열기", "저장", "다른 이름으로 저장"
+    };
+
+    static string? Incoming(string label)
+    {
+        if (PrivateCaption(label)) return null;
+        // Repeated badges and app suffixes must not clean differently on
+        // capture, on a ledger tick, and again when reopening that day.
+        for (int pass = 0; pass < 8; pass++)
+        {
+            var clean = StudyStore.CleanChatTitle(label);
+            if (clean == null || DialogLabels.Contains(clean) || Generic(clean)) return null;
+            if (clean == label) return clean;
+            label = clean;
+        }
+        return null;
+    }
 
     public static string? Desktop(string caption, string windowName, string? documentName,
         Func<string?>? readSelectedConversation = null)
@@ -34,14 +58,14 @@ public static class ConversationTitle
             var label = Label(name);
             if (label.Length == 0) continue;
             if (Generic(label)) { shell = true; continue; }
-            var clean = StudyStore.CleanChatTitle(label);
+            var clean = Incoming(label);
             // Conflicting window/document names can occur during navigation.
-            if (PrivateCaption(label) || clean == null || title != null && clean != title) return null;
+            if (clean == null || title != null && clean != title) return null;
             title = clean;
         }
         if (title != null || !shell || readSelectedConversation == null) return title;
         var selected = Label(readSelectedConversation());
-        return PrivateCaption(selected) || Generic(selected) ? null : StudyStore.CleanChatTitle(selected);
+        return Incoming(selected);
     }
 
     public static bool IsConversation(string address)

@@ -64,6 +64,47 @@ internal sealed partial class Desk
             using var file = File.Create(Path.Combine(motionFolder, name + ".png"));
             png.Save(file);
         }
+        void CheckInviteControls()
+        {
+            static void Layout(FrameworkElement view)
+            {
+                view.Measure(new Size(414, double.PositiveInfinity));
+                view.Arrange(new Rect(0, 0, 414, view.DesiredSize.Height));
+                view.UpdateLayout();
+            }
+            // Use the real confirmation step with a local response. No room
+            // request, clipboard access or invite is needed for this check.
+            var join = Box(RoomFormView(this, true, code =>
+                Task.FromResult(new RoomPreview("preview", "저녁 스터디", "수현", code == "ABCD-1234" ? 4 : 10))), Paper, 0, 24);
+            Layout(join);
+            var code = All<TextBox>(join).Single(t => AutomationProperties.GetName(t) == "초대 코드");
+            code.Text = "ABCD-1234";
+            Click(Find(join, "방 확인"));
+            Layout(join);
+            Check(Find(join, "참여하기").IsEnabled && Find(join, "이전").Visibility == Visibility.Visible &&
+                All<TextBlock>(join).Any(t => t.Text == Roster.Name + "님으로 참여해요.") &&
+                All<TextBlock>(join).Any(t => t.Text.Contains("앱 이름과 대화 제목은 공유하지 않아요.")), "join identity and sharing");
+            var confirmation = new RenderTargetBitmap(414, (int)Math.Ceiling(join.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            confirmation.Render(join);
+            SaveFrame(confirmation, "room-confirmation");
+            Click(Find(join, "이전"));
+            Layout(join);
+            Check(code.Text == "ABCD-1234" && Find(join, "방 확인").IsEnabled &&
+                !All<TextBlock>(join).Any(t => t.Text.Contains("방장 수현")), "back preserves invite and discards preview");
+            code.Text = "1234-ABCD";
+            Click(Find(join, "방 확인"));
+            Layout(join);
+            Check(!Find(join, "참여하기").IsEnabled, "full room blocks join");
+
+            int renewed = 0, expired = 0;
+            var actions = ActiveInviteActions(false, () => expired++, () => renewed++);
+            Click(Find(actions, "새 코드 받기"));
+            Check(renewed == 1 && expired == 0, "renew without separate revocation");
+            var full = ActiveInviteActions(true, () => expired++, () => renewed++);
+            Click(Find(full, "코드 만료"));
+            Check(renewed == 1 && expired == 1 && !All<Button>(full).Any(b =>
+                AutomationProperties.GetName(b) == "새 코드 받기"), "full room permits only revocation");
+        }
         void CheckInline(Window owner, Button row, string name, Action checkpoint)
         {
             var peek = (MemberPeek)row.Tag;
@@ -146,11 +187,21 @@ internal sealed partial class Desk
         var peer = fixture.InRoom(first.Id).First(p => p.Studying && p.TierUnits.HasValue);
         try
         {
+            CheckInviteControls();
             weekRanks = false;
             SelectRoom(first.Id, false);
             SelectRoom(null, true);
             Draw();
             Pump(50);
+            var selector = Find(sideSlot, "스터디방 전환, " + first.Name);
+            var arrow = All<TextBlock>(selector).Single(t => t.Text == "\uE70D");
+            Click(selector);
+            Check(choicePopup is { IsOpen: true } && selector.Background == Pick &&
+                arrow.RenderTransform is RotateTransform { Angle: 180 }, "room selector expanded");
+            Click(selector);
+            Pump(250);
+            Check(choicePopup?.IsOpen != true && arrow.RenderTransform.Value.IsIdentity, "room selector collapsed");
+
             var profile = Find(sideSlot, "내 티어");
             Click(profile);
             RefreshBoard();
@@ -264,6 +315,12 @@ internal sealed partial class Desk
             Click(Find(sideSlot, "오늘 공부 순위"));
             Check(!weekRanks && AutomationProperties.GetName(Find(panel, peer.Name + ",")).Contains(Duration(peer.Minutes!.Value)),
                 "tray follows sidebar");
+            fixture = initial with { Members = [.. initial.Members, peer with { Id = "fourth", Name = "수현" }] };
+            UpdateTray();
+            panel.UpdateLayout();
+            Check(trayRoomHost?.Child is FrameworkElement { Tag: RoomTable table } board &&
+                table.List.Children.Count == 5 && All<ScrollViewer>(board).Single().ScrollableHeight < 1, "five full tray rows");
+            fixture = initial;
             SelectRoom(fixture.Rooms.Last().Id, true);
             Check(menuRoom == fixture.Rooms.Last().Id && prefs.Room == first.Id, "independent tray filter");
             OpenTray();
