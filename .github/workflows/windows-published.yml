@@ -12,10 +12,10 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: 46812cdfe1db893e5781304c7e938ec2b71f328e68a7a57c47fb20a67cf4c62b
+            digest: ed30eaf434e8ac99ef84809d7e7b2b255a759d17c675906070103eb563a3c2d0
           - runner: windows-11-arm
             arch: arm64
-            digest: c4b32b239f610742035c43b498f8cc6568c2ecffe6b1675f8447b20db3476246
+            digest: 14d884ec4097c3cf55b47a585d441e13d66801d826ad0fd67fa41923dc37eb8c
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
         run: |
           $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
-          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.4"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.5"
           curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$name" -o "$name"
           if ($LASTEXITCODE -ne 0) { throw "Could not download $name" }
           $hash = (Get-FileHash -Algorithm SHA256 -Path $name).Hash
