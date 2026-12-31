@@ -41,7 +41,20 @@ public static partial class SensorChecks
             var stop = limit.Token;
             var test = Task.Run(() =>
             {
-                var root = AutomationElement.FromHandle(handle);
+                // A just-created HWND can precede registration of the WPF provider.
+                // Retry only that transient failure, never a selection mismatch.
+                AutomationElement ReadFixture()
+                {
+                    for (int attempt=0; ; attempt++)
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        try { return AutomationElement.FromHandle(handle); }
+                        catch (System.Runtime.InteropServices.COMException ex)
+                            when (ex.HResult == unchecked((int)0x80004005) && attempt < 4)
+                        { stop.WaitHandle.WaitOne(100 * (attempt + 1)); }
+                    }
+                }
+                var root = ReadFixture();
                 if (root.Current.ProcessId != Environment.ProcessId) throw new InvalidOperationException("UIA test window");
                 void Expect(string? expected, string step)
                 {

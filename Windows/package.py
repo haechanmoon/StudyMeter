@@ -37,7 +37,9 @@ def build() -> None:
             with path.open('rb') as f:
                 package = f.read()
                 if not all(marker in package for marker in (safe.read_bytes(), b'StudyMeter.Cloud',
-                          b'StudyMeter.Ocr.eng', b'StudyMeter.Ocr.kor', b'tesseract55.dll', b'leptonica-1.87.0.dll')):
+                          b'StudyMeter.Ocr.eng', b'StudyMeter.Ocr.kor', b'tesseract55.dll', b'leptonica-1.87.0.dll',
+                          b'StudyMeter.Presence.Notices', b'StudyMeter.Presence.Model',
+                          b'onnxruntime.dll', b'onnxruntime_providers_shared.dll')):
                     raise SystemExit('Incomplete application bundle')
             del package
             shutil.copyfile(path, OUT / f'StudyMeter-Windows-{cpu}.exe')

@@ -150,7 +150,7 @@ internal sealed partial class Desk
             Setup("Chrome 및 Edge", "사이트 관리", Sites));
         Add("\uE7F4", "화면 글자 인식", Txt("미분류 앱에서 공부와 관련된 글자를 확인해요.", 13, false, Muted),
             Setup("화면 글자 인식", prefs.Ocr ? "사용 중" : "설정하기", () => SensorSetup(false), prefs.Ocr));
-        Add("\uE714", "카메라로 자리 확인", Txt("입력이 1분간 없을 때만 잠깐 켜져요.", 13, false, Muted),
+        Add("\uE714", "카메라로 자리 확인", Txt("입력이 1분간 없으면 얼굴이나 상반신을 확인해요.", 13, false, Muted, true),
             Setup("카메라", prefs.Camera ? "사용 중" : "설정하기", () => SensorSetup(true), prefs.Camera));
         var note = Txt("Windows에 로그인하면 StudyMeter도 함께 열려요.", 13, false, Muted);
         Add("\uE7E8", "로그인할 때 앱 열기", note, LoginSwitch(note, false), true);

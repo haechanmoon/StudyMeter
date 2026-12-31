@@ -1,0 +1,18 @@
+<Project>
+  <ItemGroup>
+    <!-- Use only the RID-specific runtime asset. The native build props also
+         copy an x64 DLL into AnyCPU builds, including ARM64 publishes. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="[1.27.1]" ExcludeAssets="build;buildTransitive"/>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Sensors/Assets/MediaPipe-Selfie-Landscape.onnx" LogicalName="StudyMeter.Presence.Model"/>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Sensors/Assets/PresenceNotices.txt" LogicalName="StudyMeter.Presence.Notices"/>
+  </ItemGroup>
+  <!-- ORT includes linker inputs alongside its two runtime DLLs. Only the
+       latter belong in a self-contained single-file application. -->
+  <Target Name="ExcludeOnnxImportLibraries" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.Extension)' == '.lib' and
+          ('%(ResolvedFileToPublish.Filename)' == 'onnxruntime' or '%(ResolvedFileToPublish.Filename)' == 'onnxruntime_providers_shared')"/>
+    </ItemGroup>
+  </Target>
+</Project>

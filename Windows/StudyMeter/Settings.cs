@@ -75,7 +75,7 @@ internal sealed partial class Desk
         {
             controls.Visibility = prefs.Camera ? Visibility.Visible : Visibility.Collapsed;
             controls.Child = prefs.Camera ? CameraSettings(host) : null;
-            note.Text = prefs.Camera ? "입력이 1분간 없으면 잠깐 얼굴을 확인해요. 영상은 저장하지 않아요." :
+            note.Text = prefs.Camera ? "입력이 1분간 없으면 얼굴이나 상반신이 보이는지 확인해요. 영상은 저장하지 않아요." :
                 "입력이 3분간 없으면 자리 비움으로 기록해요.";
         }
         var toggle = Check("자리 확인에 카메라 사용", prefs.Camera, on =>
@@ -87,7 +87,7 @@ internal sealed partial class Desk
         });
         Refresh();
         host.Closed += (_, _) => sensors?.CancelCameraTest();
-        return Col(toggle, Place(note, 0, 4), controls);
+        return Col(Pair(toggle, SettingAction("오픈소스 안내", PresenceNotices)), Place(note, 0, 4), controls);
     }
 
     void SensorSetup(bool camera)
@@ -129,6 +129,21 @@ internal sealed partial class Desk
         if (notices == null) return;
         using var reader = new StreamReader(notices);
         Popup("화면 글자 인식 오픈소스 안내", Txt(reader.ReadToEnd(), 13, false, Ink, true), 600);
+    }
+
+    void PresenceNotices()
+    {
+        using var resource = typeof(Desk).Assembly.GetManifestResourceStream("StudyMeter.Presence.Notices");
+        if (resource == null) return;
+        using var reader = new StreamReader(resource);
+        var text = new TextBox
+        {
+            Text = reader.ReadToEnd(), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            FontSize = 12.5, Foreground = Ink, Background = Paper, BorderThickness = new Thickness(0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Height = Math.Min(435, Math.Max(220, SystemParameters.WorkArea.Height - 180))
+        };
+        Popup("자리 확인 오픈소스 안내", text, 630);
     }
 
     FrameworkElement CameraSettings(Window host)

@@ -20,6 +20,9 @@ internal sealed partial class Desk
         try
         {
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            if (!PresenceProbe.CheckUpperBodyModel())
+                throw new InvalidOperationException("Upper body detection model or runtime unavailable");
+            Console.WriteLine("PASS offline presence runtime, negative image and silhouette rules");
             SensorChecks.Run(); SensorChecks.CheckChatNavigation(); OfflineOcr.Verify(); Console.WriteLine("PASS local OCR, Korean + English bitmap recognition");
             var window = new Desk(scratch.FullName, true);
             window.ShowInTaskbar = false;

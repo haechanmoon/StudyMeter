@@ -51,6 +51,21 @@ jobs:
       - name: Signed replacement and rollback
         if: always()
         run: pwsh -NoProfile -File Windows/UpdateSmoke/Run.ps1
+      - name: Install, upgrade, refuse downgrade, uninstall and retain data
+        if: ${{ !cancelled() }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: pwsh -NoProfile -File Windows/Installer/Build.ps1 -Arch ${{ matrix.arch }} -AppPath .\app\StudyMeter.exe -OutputDir .\installer -Smoke
+      - name: Exercise the laptop rehearsal for one minute
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP ('sm-' + [guid]::NewGuid().ToString('N'))
+          $p = Start-Process .\app\StudyMeter.exe -ArgumentList @('--soak-check',('"'+$dir+'"'),'1') -PassThru
+          if (-not $p.WaitForExit(130000)) { throw 'Rehearsal did not finish' }
+          if (Test-Path "$dir/progress.json") { Get-Content "$dir/progress.json" }
+          if (Test-Path "$dir/FAIL.txt") { Get-Content "$dir/FAIL.txt" }
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$dir/PASS.txt")) { throw "Rehearsal failed ($($p.ExitCode))" }
 
   browsers:
     runs-on: windows-2025

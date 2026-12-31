@@ -56,6 +56,8 @@ internal static class Launcher
     {
         if (Updater.TryApply(args)) return 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        if (args.Length > 0 && args[0] == "--soak-check") return Desk.CheckSoak(args);
+        if (args is ["--check-seating"]) return SeatingCheck.Run();
         if (args is ["--ui-check", var folder]) return Desk.CheckUI(folder);
         if (args is ["--check-chat-title", var reportFolder]) return SensorChecks.CheckChatTitle(reportFolder);
         if (args is ["--taskbar-check", var taskbarFolder]) return Desk.CheckTaskbar(taskbarFolder);
