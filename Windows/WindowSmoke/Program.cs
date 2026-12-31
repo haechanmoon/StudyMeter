@@ -26,6 +26,7 @@ internal sealed partial class Desk
             w.Show();
             w.ExerciseControls();
             CheckWritingMotion();
+            CheckPreviewExclusion(scratch.FullName);
             w.Checkpoint();
             if (w.leaving || !w.IsVisible) throw new InvalidOperationException("Checkpoint closed the app");
             // Exercise the actual explicit quit handler in this isolated WPF process.
@@ -46,8 +47,37 @@ internal sealed partial class Desk
         finally { scratch.Delete(true); if (!app.Dispatcher.HasShutdownStarted) app.Shutdown(); }
     }
 
+    static void CheckPreviewExclusion(string root)
+    {
+        foreach (var (instance, reason) in new[] {
+            (Launcher.AppInstance, "app running"), (PreviewInstance, "preview already running") })
+        {
+            using var occupied = new Mutex(false, instance);
+            var folder = Path.Combine(root,reason);
+            if (CheckTaskbar(folder) != 2) throw new InvalidOperationException("Second strip was allowed");
+            using var result = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "strip.json")));
+            if (result.RootElement.GetProperty("states")[0].GetString()!=reason ||
+                result.RootElement.GetProperty("ok").GetBoolean() ||
+                Directory.EnumerateFiles(folder, "*.png").Any())
+                throw new InvalidOperationException("Wrong taskbar conflict result");
+            Console.WriteLine($"PASS taskbar conflict: {reason}");
+        }
+        // A normal launch must also preempt a diagnostic already running.
+        var next = Path.Combine(root,"late");
+        Mutex? live = null;
+        var start = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(200) };
+        start.Tick += (_,_) => { start.Stop(); live = new Mutex(false, Launcher.AppInstance); };
+        try
+        {
+            start.Start();
+            if (CheckTaskbar(next)!=2 || !File.ReadAllText(Path.Combine(next,"strip.json")).Contains("app started during preview"))
+                throw new InvalidOperationException("Live app did not take priority");
+        }
+        finally { start.Stop(); live?.Dispose(); }
+        Console.WriteLine("PASS taskbar conflict: live app takes priority");
+    }
+
     // Render the shipping WPF label itself, with and without a live peer.
-    // Test on headless runners without inspecting any other windows.
     static void CheckWritingMotion()
     {
         var output = Path.Combine(Directory.GetCurrentDirectory(), "taskbar-samples");
@@ -193,6 +223,33 @@ internal sealed partial class Desk
         Invoke("창 크기"); Expect(WindowState == WindowState.Maximized, "zoom");
         Invoke("창 크기"); Expect(WindowState == WindowState.Normal, "restore");
         Invoke("트레이로 닫기"); Expect(!IsVisible, "hide");
+        // Use the production click callback and the real WPF hit targets,
+        // without placing a simulated overlay on the operating system tray.
+        var status = new TaskbarStrip(OpenTray) { Left=Left, Top=Top, Width=205 };
+        try
+        {
+            var surface = (Border)status.Content;
+            status.Show();
+            foreach (int peers in new[] { 0, 2 })
+            {
+                var label = TaskbarMark.Label(318, true, peers, false, out _);
+                label.HorizontalAlignment = HorizontalAlignment.Center;
+                surface.Child = label;
+                Drain(); status.UpdateLayout();
+                foreach (FrameworkElement part in label.Children)
+                {
+                    var point = part.TranslatePoint(new Point(part.ActualWidth/2,part.ActualHeight/2),status);
+                    var hit = status.InputHitTest(point) as UIElement;
+                    Expect(hit!=null && surface.IsAncestorOf(hit), "taskbar part missed");
+                    Press(hit!,Mouse.MouseUpEvent,1);
+                    Expect(trayPanel?.IsVisible==true && trayHeading?.Child!=null, "taskbar part didn't open tray");
+                    Press(hit!,Mouse.MouseUpEvent,1);
+                    Expect(trayPanel?.IsVisible==false, "taskbar part didn't close tray");
+                }
+            }
+            Console.WriteLine("PASS taskbar book, duration, writer and count open and close the tray");
+        }
+        finally { status.Close(); }
         OpenTray(); Drain();
         Expect(trayPanel?.IsVisible == true, "tray opens");
         Invoke("측정 시작", trayPanel); Expect(prefs.Running, "start");

@@ -32,6 +32,7 @@ internal sealed class Preferences
 
 internal static class Launcher
 {
+    internal const string AppInstance = @"Local\StudyMeter.Windows.2";
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StudyMeter");
     internal static byte[] Protect(byte[] bytes) => System.Security.Cryptography.ProtectedData.Protect(bytes, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
     internal static byte[] Read(byte[] bytes) => System.Security.Cryptography.ProtectedData.Unprotect(bytes, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
@@ -64,7 +65,7 @@ internal static class Launcher
             int title = SensorChecks.CheckChatTitle(output);
             return overlay | title;
         }
-        using var mutex = new Mutex(true, @"Local\StudyMeter.Windows.2", out bool first);
+        using var mutex = new Mutex(true, AppInstance, out bool first);
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StudyMeter.Activate.2");
         if (!first) { activate.Set(); return 0; }
         try
