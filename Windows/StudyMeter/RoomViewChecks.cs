@@ -68,9 +68,19 @@ internal sealed partial class Desk
         {
             var peek = (MemberPeek)row.Tag;
             owner.UpdateLayout();
+            // CI may have animations disabled. Exercise both paths on the
+            // fixture independently of Windows accessibility preferences.
+            peek.Animate = false;
+            Hover(row, true);
+            Pump(310);
+            Check(peek.IsOpen && peek.Entrance == null && peek.Child.Opacity == 1 && row.Opacity == 0,
+                name + " motion disabled");
+            Hover(row, false);
+            Check(!peek.IsOpen && row.Opacity == 1, name + " motion disabled close");
+            peek.Animate = true;
             var origin = row.TranslatePoint(new Point(), owner);
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            bool Settled() => peek.IsOpen && (!Motion || peek.Entrance?.CurrentState == ClockState.Filling) &&
+            bool Settled() => peek.IsOpen && (peek.Entrance?.CurrentState == ClockState.Filling && row.Opacity == 0) &&
                 peek.Child.Opacity == 1 && Math.Abs(peek.Child.RenderTransform.Value.OffsetX) < .01;
             void Sample(object? sender, EventArgs e)
             {
@@ -97,6 +107,7 @@ internal sealed partial class Desk
             var at = card.TranslatePoint(new Point(), owner);
             Check(Math.Abs(at.X - origin.X) <= 10 && Math.Abs(at.Y - origin.Y) <= 10,
                 $"{name} row at {origin}, member details at {at}");
+            Check(at.X + card.ActualWidth >= origin.X + row.ActualWidth - 1, name + " duration covered");
             Check(card.ActualWidth is >= 245 and <= 281 && Math.Abs(card.ActualHeight - 54) <= 1,
                 $"{name} member details size {card.RenderSize}");
             Check(at.X >= 0 && at.Y >= 0 && at.X + card.ActualWidth <= owner.ActualWidth + 1 &&
@@ -168,8 +179,7 @@ internal sealed partial class Desk
                 Check(ReferenceEquals(member, Find(sideSlot, peer.Name + ",")), "pending hover kept across checkpoints");
             });
             Check(All<TextBlock>(peek.Child).Any(t => t.Text == peer.StatusText), "study run in member details");
-            if (Motion) CheckFade(peek.Child, peek.Entrance!);
-            else Check(peek.Entrance == null && peek.Child.Opacity == 1, "instant member details");
+            CheckFade(peek.Child, peek.Entrance!);
             var entrance = peek.Entrance;
             for (int i = 0; i < 10; i++) RefreshBoard();
             Pump(55);
@@ -188,7 +198,7 @@ internal sealed partial class Desk
                 && AutomationProperties.GetName(member).Contains(Duration(advanced.Minutes!.Value)), "update elapsed without dismissal");
             Hover(member, false);
             Pump(240);
-            Check(!peek.IsOpen && peek.Entrance == null, "hover exit");
+            Check(!peek.IsOpen && peek.Entrance == null && member.Opacity == 1, "hover exit");
             Hover(member, true);
             Pump(280);
             Check(peek.IsOpen, "reopened member");

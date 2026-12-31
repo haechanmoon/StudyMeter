@@ -184,6 +184,7 @@ internal sealed partial class Desk
         internal bool IsOpen => layer != null;
         internal Border Child { get; }
         internal AnimationClock? Entrance { get; private set; }
+        internal bool Animate { get; set; } = Motion;
 
         internal MemberPeek(Button button, Border card, double offset) : base(button)
         {
@@ -200,7 +201,7 @@ internal sealed partial class Desk
                 if (closing) Open();
                 else if (!IsOpen) delay.Start();
             };
-            button.MouseLeave += (_, _) => { if (!button.IsKeyboardFocused) Close(Motion); };
+            button.MouseLeave += (_, _) => { if (!button.IsKeyboardFocused) Close(Animate); };
             button.GotKeyboardFocus += (_, _) => { if (!button.IsMouseOver) Open(); };
             button.LostKeyboardFocus += (_, _) => Close(false);
             button.Unloaded += (_, _) => Close(false);
@@ -248,7 +249,11 @@ internal sealed partial class Desk
             }
             if (anchor.IsKeyboardFocused) Child.BorderBrush = Accent;
             else Child.BorderBrush = Outline;
-            Entrance = Reveal(Child, Motion, reverse);
+            // The underlying control remains the only hit target. Cross-fade
+            // its label so no part of a long duration shows through the card.
+            if (Animate) anchor.BeginAnimation(OpacityProperty, FadeFrom(anchor.Opacity, 0));
+            else anchor.Opacity = 0;
+            Entrance = Reveal(Child, Animate, reverse);
         }
         void Scrolled(object sender, ScrollChangedEventArgs e)
         {
@@ -262,6 +267,7 @@ internal sealed partial class Desk
             if (animate && Child.Opacity > 0)
             {
                 closing = true;
+                anchor.BeginAnimation(OpacityProperty, FadeFrom(anchor.Opacity, 1));
                 var exit = FadeFrom(Child.Opacity, 0);
                 exit.Completed += (_, _) => { if (transition == run) Close(false); };
                 Child.BeginAnimation(OpacityProperty, exit);
@@ -274,6 +280,8 @@ internal sealed partial class Desk
             layer.Remove(this);
             layer = null;
             closing = false;
+            anchor.BeginAnimation(OpacityProperty, null);
+            anchor.Opacity = 1;
             Child.ApplyAnimationClock(OpacityProperty, null);
             Child.RenderTransform = Transform.Identity;
             Entrance = null;
@@ -354,7 +362,7 @@ internal sealed partial class Desk
                 Direction = 270, ShadowDepth = 4, BlurRadius = 8, Opacity = Dark ? .20 : .08
             }
         };
-        card.Width = Math.Min(280, width);
+        card.Width = popup ? 280 : Math.Min(280, width);
         card.Child = body;
         if (peek == null) _ = new MemberPeek(button, card, popup ? 0 : compact ? 1 : -4);
     }
