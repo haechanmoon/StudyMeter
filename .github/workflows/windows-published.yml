@@ -12,12 +12,12 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: 2a41124bd51bf7ec5b6ef01f7658a6f48d7f11ff8c921f7c39142b00769e1685
-            setup: 640c978cff46c1ba02dc103b9f4a58535dbf491514049b4a0c2f0b59991f1fea
+            digest: 12b54490d63e66e24258b7b9313f886c0cf42b2f7045a11cfca8fbdbf48c6939
+            setup: d5d34e07058cbcccf61ad3075c300361b84da56c14bb719caa0ac5bc8c3c6de2
           - runner: windows-11-arm
             arch: arm64
-            digest: 2ef1411aa41df2d91328a2addee7113f271a12b670ec349ee889b2081f2b960a
-            setup: 1f9ad741c33d9f1ea589f5c3a4213b46c90f427cb36d6e01a7307b9278f42a33
+            digest: 9dd0d9d5efd76878e8ae94a26fd644c7d421f2882e80809c5a9d53d0513d652c
+            setup: ec5746bd03bfe8b1bea33b52461375e1096df34af4f3e48b048abcc768b59b9d
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -25,12 +25,12 @@ jobs:
         shell: pwsh
         run: |
           $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
-          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.1"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.2"
           $setup = "StudyMeter-Setup-${{ matrix.arch }}.exe"
           $files = @{
             $setup = '${{ matrix.setup }}'
-            'windows.json' = 'ed62bbf333579782143bbe294d243af9b95824c956774178ec80b67a46ba4eb8'
-            'SHA256SUMS.txt' = 'c3fbcc449175a77032c7ae6175613b29dea7ab79e06964a77fca8d2d6fbaed43'
+            'windows.json' = '2905026a4eef206d7b1a35f7889d95a4d223bdc03b28ce6547d2581b51ddd8d9'
+            'SHA256SUMS.txt' = 'c8f0c9998406ec58a461d73c21851e24e1bacd84985843a8ae1a50cbdef8c48b'
           }
           foreach ($file in $files.Keys) {
             curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$file" -o "$file"
@@ -44,12 +44,11 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 -Path $name).Hash
           if ($hash -ne '${{ matrix.digest }}') { throw "Unexpected digest $hash" }
           Write-Host "PASS verified SHA256 $hash"
-          # Previous beta clients download the same executable from a legacy tag.
-          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "${base}-beta.0/$name" -o bridge.exe
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash bridge.exe).Hash -ne $hash) { throw 'Bridge payload mismatch' }
-          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "${base}-beta.0/windows.json" -o bridge.json
+          # The existing beta feed must keep pointing to the signed 2.2.1 bridge.
+          $legacy = "https://github.com/haechanmoon/StudyMeter/releases/download/windows-beta/windows.json"
+          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$legacy" -o bridge.json
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash bridge.json).Hash -ne 'db075f925bb2b98ee814aa4a867547686688f8c93fe3ce35ea8458613e7d0125') { throw 'Bridge manifest mismatch' }
-          Write-Host "PASS beta transition payload and manifest"
+          Write-Host "PASS existing beta transition manifest"
           $p = Start-Process -FilePath ".\$name" -ArgumentList '--ui-check','shots' -PassThru -NoNewWindow
           if (!$p.WaitForExit(240000)) { throw 'Timed out' }
           if (Test-Path shots/failure.txt) { Get-Content shots/failure.txt }
