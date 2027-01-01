@@ -21,7 +21,7 @@ jobs:
         run: |
           from pathlib import Path
           p=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
-          src=p.read_text().replace('int split = page.LastIndexOfAny', 'int split = page.LastIndexOfAny').replace('if (AmbiguousMode(caption, rootName, found.NormalAvatar))', '''if (caption.Contains("StudyMeter-QA-"))
+          src=p.read_text(encoding="utf-8").replace("int split = page.LastIndexOfAny(['–', '—', '-', '|', '(', '[']);", "int split = page.LastIndexOf(\" - \",StringComparison.Ordinal);").replace('if (AmbiguousMode(caption, rootName, found.NormalAvatar))', '''if (caption.Contains("StudyMeter-QA-"))
                   {
                       static string Shape(string s) {
                           int i=s.IndexOf("StudyMeter-QA-",StringComparison.Ordinal);
@@ -32,9 +32,9 @@ jobs:
                       Console.WriteLine($"Signals: avatar={found.NormalAvatar} caption={Shape(caption)} root={Shape(rootName)} equal={rootName==caption} rootPrivate={PrivateCaption(rootName)}");
                   }
                   if (AmbiguousMode(caption, rootName, found.NormalAvatar))''')
-          p.write_text(src)
+          p.write_text(src,encoding="utf-8")
           p=Path('Windows/ProbeSmoke/Program.cs')
-          p.write_text(p.read_text().replace('TotalSeconds < 28','TotalSeconds < 6'))
+          p.write_text(p.read_text(encoding="utf-8").replace('TotalSeconds < 28','TotalSeconds < 6'), encoding="utf-8")
       - name: Chrome foreground tab changes
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
