@@ -83,9 +83,10 @@ internal static class Program
         catch (Exception e) when (e is IOException or OperationCanceledException or SocketException) { }
     }
 
-    static async Task<bool> Observe(Process browser, string suffix, string expected, CancellationToken token)
+    static async Task<bool> Observe(Process browser, string suffix, string expected, StudyStore store, CancellationToken token)
     {
         bool bound = false;
+        int passes = 0;
         int attempts = 0, denied = 0, errors = 0;
         var clock = Stopwatch.StartNew();
         while (!browser.HasExited && clock.Elapsed.TotalSeconds < 28)
@@ -98,12 +99,20 @@ internal static class Program
             try
             {
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-                limit.CancelAfter(TimeSpan.FromSeconds(6));
-                var page = await Task.Run(() => WindowProbe.ReadPage(front, limit.Token), token)
+                limit.CancelAfter(TimeSpan.FromSeconds(3));
+                var page = await Task.Run(() => WindowProbe.ReadPage(front, limit.Token, rawOnly: passes == 1), token)
                     .WaitAsync(TimeSpan.FromSeconds(8), token);
                 if (page.Failed) denied++;
-                if (page.Domain != expected || page.Title != null) continue;
-                Console.WriteLine($"PASS real {browser.ProcessName} ReadPage {expected}, attempts={attempts}, foreground={front.InForeground}");
+                if (page.Domain != expected || page.Title != null || !WindowProbe.StillSame(front,page)) continue;
+                var app = WindowProbe.Name(browser.ProcessName.ToLowerInvariant());
+                var sample = new StudySample(app,page.Domain);
+                bool first = suffix == "A";
+                if (store.Classify(sample) != (first ? StudyKind.Study : StudyKind.Distract) ||
+                    store.LectureSite(page.Domain) != first ||
+                    store.Classify(sample with {IdleSeconds=3600,Video=true}) != (first ? StudyKind.Study : StudyKind.Away))
+                    return false;
+                if (++passes < 3) continue;
+                Console.WriteLine($"PASS real {browser.ProcessName} ReadPage {expected}, normal/raw/normal with saved rules, attempts={attempts}, foreground={front.InForeground}");
                 return true;
             }
             catch (TimeoutException) { Console.Error.WriteLine("Browser UI Automation timed out."); return false; }
@@ -149,9 +158,16 @@ internal static class Program
         using var browser = Process.Start(start) ?? throw new InvalidOperationException();
         try
         {
-            if (!await Observe(browser, "A", "study.localhost", ct.Token)) return 1;
+            var folder = Path.Combine(profile.FullName, "test-store");
+            using (var initial = new StudyStore(folder))
+            {
+                initial.SetSite("www.study.localhost",StudyKind.Study);
+                initial.SetSite("review.localhost",StudyKind.Distract);
+            }
+            using var store = new StudyStore(folder);
+            if (!await Observe(browser, "A", "study.localhost", store, ct.Token)) return 1;
             Next.TrySetResult();
-            return await Observe(browser, "B", "review.localhost", ct.Token) ? 0 : 2;
+            return await Observe(browser, "B", "review.localhost", store, ct.Token) ? 0 : 2;
         }
         finally
         {

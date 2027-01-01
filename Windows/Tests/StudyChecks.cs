@@ -42,6 +42,7 @@ public static class StudyChecks
         {
             Signals(Path.Combine(root,"signals"));
             RuleEditing(Path.Combine(root,"rules"));
+            BrowserLessons(Path.Combine(root,"lessons"));
             Timing(Path.Combine(root,"timing"));
             LectureAndHandwriting(Path.Combine(root,"lecture"));
             Conversations(Path.Combine(root,"titles"));
@@ -58,6 +59,73 @@ public static class StudyChecks
             Console.WriteLine($"PASS {checks} study tracking, classification, privacy, timing, analytics and tier assertions");
         }
         finally { Directory.Delete(root,true); }
+    }
+
+    private static void BrowserLessons(string path)
+    {
+        const string host = "player.school.example";
+        using (var setup = new StudyStore(path))
+        {
+            var draft = setup.EditRules();
+            draft.SetSite("https://www.school.example/login",StudyKind.Study);
+            draft.SetSite("discuss.school.example",StudyKind.Distract);
+            draft.SetSite("www.co.kr",StudyKind.Study);
+            draft.SetSite("www.github.io",StudyKind.Study);
+            draft.Save();
+        }
+        using var store = new StudyStore(path);
+        foreach (var ok in new[]{host,"school.example","www.school.example","video.player.school.example",
+            "inflearn.com","www.uricpa.com"})
+            Verify(store.SiteKind(ok)==StudyKind.Study && store.LectureSite(ok),"lesson "+ok);
+        foreach (var no in new[]{"school.example.bad.org","otherschool.example","x.co.kr","user.github.io",
+            "www.youtube.com","discuss.school.example","chatgpt.com","github.com",""})
+            Verify(!store.LectureSite(no),"not a lesson "+no);
+        Verify(store.SiteKind("other.co.kr")==StudyKind.Unclear && store.SiteKind("some.github.io")==StudyKind.Unclear,"shared suffix");
+        Verify(store.SiteKind("media.discuss.school.example")==StudyKind.Distract,"explicit exclusion first");
+
+        var ticket = new BrowserContinuity();
+        var start = At(Monday);
+        for(int second=0; second<3600; second+=2)
+        {
+            long stamp = 42, time = second*1000;
+            if(second == 0) ticket.Visible(host, stamp, time, store.LectureSite(host));
+            var actual = second == 0 ? host : ticket.Confirm(stamp,time,true);
+            Verify(actual == host,"verified playback");
+            store.Tick(new("Google Chrome",actual,IdleSeconds:second, Video:true), start.AddSeconds(second),time);
+        }
+        store.Tick(null,start.AddHours(1),3600000);
+        Verify(store.Day(Monday).StudyMs==3600000,"full hour of verified lecture");
+        Verify(ticket.Confirm(42,3600000,false)=="" && ticket.Confirm(42,3600900,true)==host,"short dropout");
+        Verify(ticket.Confirm(43,3602900,true)=="" && ticket.Confirm(42,3604900,true)=="","tab invalidation");
+        ticket.Visible(host,42,0,true);
+        Verify(ticket.Confirm(42,6501,true)=="","timeout");
+        ticket.Visible(host,42,0,true);
+        ticket.Visible("youtube.com",42,1000,false);
+        Verify(ticket.Confirm(42,1100,true)=="","no stale lecture");
+        ticket.Visible(host,42,0,true);
+        ticket.Clear();
+        Verify(ticket.Confirm(42,40,true)=="","app switched or suspended");
+        ticket.Visible(host,42,0,true);
+        ticket.Visible("",0,1200,false);
+        Verify(ticket.Confirm(42,1800,true)=="","protected or editing address");
+        Verify(store.BrowserReason(new("Google Chrome","",StudyKind.Unclear,10))=="사이트 주소 미확인" &&
+               store.BrowserReason(new("Microsoft Edge","other.example",StudyKind.Unclear,10))=="미등록 사이트" &&
+               store.BrowserReason(new("Google Chrome",host,StudyKind.Unclear,10))=="이전에 분류되지 않은 기록" &&
+               store.BrowserReason(new("local","",StudyKind.Unclear,10))==null,"address reasons");
+        foreach(var app in new[]{"Google Chrome","Microsoft Edge"})
+        foreach(int idle in new[]{0,59,60,179,180,181,3600})
+        foreach(bool camera in new[]{true,false})
+        foreach(bool playing in new[]{true,false})
+        foreach(bool? seated in new bool?[]{true,false,null})
+        {
+            var sample=new StudySample(app,host,IdleSeconds:idle,Present:seated,Video:playing,CameraEnabled:camera);
+            var credited = seated==true || idle<(seated==false?60:180) || playing && !camera;
+            Verify(store.Classify(sample)==(credited?StudyKind.Study:StudyKind.Away),"idle precedence");
+            foreach(var other in new[]{"","youtube.com","discuss.school.example","school.example.invalid"})
+                Verify(store.Classify(sample with {Domain=other})!=StudyKind.Study,"no false credit");
+        }
+        store.SetSite("www.school.example",null);
+        Verify(!store.LectureSite(host) && store.SiteKind(host)==StudyKind.Unclear,"forget www alias");
     }
 
     private static void Signals(string path)

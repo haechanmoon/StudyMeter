@@ -104,6 +104,7 @@ internal sealed partial class Desk : Window
             CameraId = prefs.Device,
             OcrEnabled = prefs.Ocr,
             ShouldOcr = (app, id) => store.Classify(new StudySample(app, AppId: id)) == StudyKind.Unclear,
+            LectureSite = store.LectureSite,
             AllowChatTitle = host => store.Classify(new StudySample("Google Chrome", host)) == StudyKind.Study
         };
         sensors.Changed += Observe;

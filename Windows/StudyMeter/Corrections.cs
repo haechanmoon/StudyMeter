@@ -46,6 +46,9 @@ internal sealed partial class Desk
         var message = Txt("", 12.5, false, WarningInk, true);
         message.Visibility = Visibility.Collapsed;
         var explanation = Txt("", 13, false, Muted, true);
+        var reason = store.BrowserReason(activity);
+        var note = reason == null ? null : Place(Txt(reason + (site ? "" :
+            "  주소 표시줄이 보이는 일반 창에서 다시 확인해 주세요."), 12, false, Muted, true), 0, 5);
         void ClearError() => message.Visibility = Visibility.Collapsed;
         void Apply(StudyKind kind)
         {
@@ -77,7 +80,7 @@ internal sealed partial class Desk
             var actions = Split(Btn(Txt("공부로 분류", 13, true, Brushes.White), () => Apply(StudyKind.Study), "공부로 분류", Strong),
                 Btn(Txt("공부에서 제외", 13, true), () => Apply(StudyKind.Distract), "공부에서 제외", Quiet), 8);
             var name = Pair(Sym(site ? "\uE774" : "\uECAA", 15, Accent), heading, 7, true);
-            return Col(Pair(name, Txt(duration, 13, false, Muted)), Place(toggle, 0, 10), explanation,
+            return Col(Pair(name, Txt(duration, 13, false, Muted)), note, Place(toggle, 0, 10), explanation,
                 Place(message, 0, 9), Place(actions, 0, 15));
         }
 
@@ -129,7 +132,7 @@ internal sealed partial class Desk
             OpenSites(activity.Domain);
         }, "사이트 설정", null, 27, 0) : Txt("");
         link.HorizontalAlignment = HorizontalAlignment.Left;
-        return Col(heading, scope, Place(explanation, 0, 11), Place(chooser, 0, 12), options,
+        return Col(heading, scope, note, Place(explanation, 0, 11), Place(chooser, 0, 12), options,
             Place(message, 0, 8), Place(Pair(link, Row(cancel, Place(apply, 7))), 0, 13));
     }
 
@@ -191,7 +194,7 @@ internal sealed partial class Desk
             });
             bool app = tab == 2;
             help.Text = app ? "활동에서 저장한 앱 분류예요. 삭제하면 다음부터 자동으로 판별해요." :
-                "하위 도메인에도 적용해요. 공부와 제외가 겹치면 제외가 우선해요.";
+                "www와 하위 주소도 포함해요. 제외한 사이트가 우선해요.";
             restore.Visibility = field.Visibility = app ? Visibility.Collapsed : Visibility.Visible;
             add.IsEnabled = !string.IsNullOrWhiteSpace(input.Text);
             items.Children.Clear();

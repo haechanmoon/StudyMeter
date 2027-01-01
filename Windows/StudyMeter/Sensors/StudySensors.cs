@@ -14,6 +14,9 @@ public sealed class StudySensors : IDisposable
     CancellationTokenSource? cameraScope;
     DesktopForeground foreground;
     Task? browserProbe, browserProvider, chatProvider, ocrProbe;
+    readonly BrowserContinuity continuity = new();
+    Task? stalledBrowser;
+    int browserMisses;
     long lastSample, lastCamera, lastOcr, generation, waitingForPage;
     int browserErrors, sampleInterval = 2000;
     bool? present;
@@ -26,6 +29,7 @@ public sealed class StudySensors : IDisposable
     public event Action<StudySample?>? Changed;
     internal bool DesktopSuspended => desktop.Pause.Suspended;
     public Func<string, string, bool>? ShouldOcr { get; set; }
+    public Func<string, bool>? LectureSite { get; set; }
     public Func<string, bool>? AllowChatTitle { get; set; }
     public string? CameraStatus { get; private set; }
     public DateTimeOffset? CameraCheckedAt { get; private set; }
@@ -177,14 +181,15 @@ public sealed class StudySensors : IDisposable
         sampleInterval = 2000;
         page = WindowProbe.Page.Unknown;
         recognized = lecture = false;
-        browserErrors = 0;
+        browserErrors = browserMisses = 0;
+        continuity.Clear();
         app = appId = "";
     }
 
     void Tick(object? _, EventArgs __) => Inspect();
 
     // Fast path polls only the active HWND. Browser checks normally run every
-    // two seconds, with one early retry on tab changes. OCR runs once a minute.
+    // two seconds, with two short retries on missing addresses. OCR runs once a minute.
     void Inspect()
     {
         if (disposed || !running || desktop.Pause.Suspended) return;
@@ -238,6 +243,7 @@ public sealed class StudySensors : IDisposable
         if (away && (cameraEnabled || !browser))
         {
             recognized = lecture = false;
+            continuity.Clear();
             page = WindowProbe.Page.Unknown;
             Publish();
             return;
@@ -245,16 +251,26 @@ public sealed class StudySensors : IDisposable
         if (browser || appId == "chatgpt")
         {
             if (switched) waitingForPage = now;
+            // A timed-out UIA provider can strand a COM thread. Reserve one
+            // recovery slot, never spawn unbounded workers on repeated failures.
+            if (browser && browserProbe is not { IsCompleted: false } &&
+                browserProvider is { IsCompleted: false } && stalledBrowser is not { IsCompleted: false })
+            {
+                stalledBrowser = browserProvider;
+                browserProvider = null;
+            }
             var provider = browser ? browserProvider : chatProvider;
             if (browserProbe is not { IsCompleted: false } && provider is not { IsCompleted: false })
                 browserProbe = ReadAsync(front, appId, generation, idle, windowScope.Token);
+            else if (browserProbe is { IsCompleted: false } && !switched && waitingForPage == 0)
+                lastSample = 0; // Allow a slow read to finish under its own deadline.
             else if (waitingForPage != 0)
                 lastSample = 0; // Previous window is still releasing its UIA provider.
             else
             {
                 page = WindowProbe.Page.NoAccess;
                 lecture = false;
-                if (browser) browserErrors++;
+                if (browser) { browserErrors++; continuity.Clear(); }
                 Publish();
             }
             return;
@@ -277,7 +293,7 @@ public sealed class StudySensors : IDisposable
         WindowProbe.Page read;
         bool video = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        timeout.CancelAfter(1700);
+        timeout.CancelAfter(id == "chatgpt" ? 1700 : 3000);
         try
         {
             // Cancellation cannot interrupt an in-flight UIA COM call. Limit
@@ -298,17 +314,44 @@ public sealed class StudySensors : IDisposable
             else browserProvider = provider;
             read = await provider.WaitAsync(token);
             token.ThrowIfCancellationRequested();
-            if (id != "chatgpt" && !cameraEnabled && idle >= 180 && WindowProbe.Academy(read.Domain))
-            {
-                try { video = await WindowProbe.LecturePlayingAsync(id, timeout.Token); }
-                catch (Exception) { video = false; }
-            }
         }
         catch (Exception) { read = WindowProbe.Page.NoAccess; }
         if (!Active(epoch, front)) return;
+        if (id is "chrome" or "msedge")
+        {
+            long now = Environment.TickCount64;
+            bool gap = read.FullScreenGap;
+            string host = gap ? continuity.Candidate(read.Stamp, now) : read.Domain;
+            bool eligible = host.Length != 0 && LectureSite?.Invoke(host) == true;
+            if (!gap && !read.Failed) continuity.Visible(host, read.Stamp, now, eligible);
+            // A provider timeout earns no credit. A later confirmed full-screen
+            // frame can still recover within the last valid probe's deadline.
+            if (eligible && (gap || !cameraEnabled && idle >= 180))
+            {
+                using var media = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                media.CancelAfter(1200);
+                try { video = await WindowProbe.LecturePlayingAsync(id, media.Token).WaitAsync(media.Token); }
+                catch (Exception) { video = false; }
+                if (!Active(epoch, front)) return;
+                if (!WindowProbe.StillSame(front, read))
+                {
+                    continuity.Clear();
+                    video = false;
+                    read = WindowProbe.Page.Unknown;
+                }
+                else if (gap)
+                {
+                    string confirmed = continuity.Confirm(read.Stamp, Environment.TickCount64,
+                        video && LectureSite?.Invoke(host) == true);
+                    if (confirmed.Length != 0) read = new WindowProbe.Page(confirmed);
+                }
+            }
+            else if (gap) continuity.Clear();
+            browserMisses = read.Domain.Length == 0 ? Math.Min(3, browserMisses + 1) : 0;
+            sampleInterval = BrowserContinuity.Cadence(browserMisses);
+        }
         waitingForPage = 0;
         browserErrors = read.Failed && id != "chatgpt" ? browserErrors + 1 : 0;
-        if (id is "chrome" or "msedge") sampleInterval = read.NextCheckMs(page);
         page = read;
         lecture = video;
         Publish();

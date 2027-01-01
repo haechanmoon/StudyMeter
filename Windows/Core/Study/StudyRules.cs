@@ -87,21 +87,55 @@ public sealed partial class StudyStore
     private static bool Within(string host, string domain) =>
         host == domain || host.EndsWith("." + domain,StringComparison.Ordinal);
 
-    private static StudyKind MatchSite(Dictionary<string,StudyKind> rules, string host)
+    // Keep the user's original rules editable, including ones saved by 2.2.1.
+    // Match a www registration on the bare site and its player subdomains.
+    // Never treat a single label, shared service or common ccTLD suffix as a site.
+    static bool CanAlias(string host)
     {
-        var kind = StudyKind.Unclear;
+        int dot = host.IndexOf('.');
+        if (dot <= 0 || host.StartsWith("www.", StringComparison.Ordinal)) return false;
+        if (host is "github.io" or "pages.dev" or "vercel.app" or "netlify.app" or "blogspot.com"
+            or "appspot.com" or "wordpress.com" or "azurewebsites.net" or "cloudfront.net") return false;
+        return !(host.Length-dot == 3 && host[..dot] is
+            "co" or "go" or "gov" or "ac" or "or" or "ne" or "pe" or "com" or "net" or "org" or "edu" or "mil" or "re" or "es" or "hs" or "ms" or "sc");
+    }
+
+    static StudyKind MatchSite(Dictionary<string,StudyKind> rules, string host, out bool lectures)
+    {
+        lectures = false;
+        var result = StudyKind.Unclear;
         while (host.Length != 0)
         {
-            if (rules.TryGetValue(host,out var match))
+            var direct = rules.TryGetValue(host, out var kind);
+            StudyKind alias = default;
+            var www = CanAlias(host) && rules.TryGetValue("www." + host, out alias);
+            if (direct && kind == StudyKind.Distract || www && alias == StudyKind.Distract)
+                return StudyKind.Distract;
+            if (direct || www)
             {
-                if (match == StudyKind.Distract) return match;
-                kind = match;
+                result = StudyKind.Study;
+                // Only user study rules and the two built-in lecture services
+                // may override idle. Background audio must not extend a GitHub visit.
+                lectures |= www || host is "uricpa.com" or "inflearn.com" || !StudySites.Contains(host);
             }
             int dot = host.IndexOf('.');
             if (dot == -1) break;
             host = host[(dot+1)..];
         }
-        return kind;
+        return result;
+    }
+
+    private static StudyKind MatchSite(Dictionary<string,StudyKind> rules, string host) =>
+        MatchSite(rules, host, out _);
+
+    public bool LectureSite(string raw) => Host(raw) is string host &&
+        MatchSite(sites, host, out var eligible) == StudyKind.Study && eligible;
+
+    public string? BrowserReason(StudyActivity item)
+    {
+        if (item.Kind != StudyKind.Unclear || !IsBrowser(item.App)) return null;
+        if (item.Domain.Length == 0) return "사이트 주소 미확인";
+        return SiteKind(item.Domain) == StudyKind.Unclear ? "미등록 사이트" : "이전에 분류되지 않은 기록";
     }
 
     private static string CleanApp(string? name)
@@ -156,7 +190,7 @@ public sealed partial class StudyStore
             if (!apps.TryGetValue(app,out kind)) kind = app=="Goodnotes" || sample.StudyText ? StudyKind.Study : StudyKind.Unclear;
         }
         bool present = sample.Present == true || sample.IdleSeconds < (sample.Present == false ? 60 : 180);
-        bool lecture = sample.Video && !sample.CameraEnabled && kind == StudyKind.Study && Within(host, "uricpa.com");
+        bool lecture = sample.Video && !sample.CameraEnabled && kind == StudyKind.Study && LectureSite(host);
         return !sample.Away && (present || lecture) ? kind : StudyKind.Away;
     }
 

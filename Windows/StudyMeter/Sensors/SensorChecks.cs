@@ -59,14 +59,8 @@ public static partial class SensorChecks
             if (!ok) throw new InvalidOperationException("Sensor check failed: " + label);
             checks++;
         }
-        var git = new WindowProbe.Page("github.com");
-        var video = new WindowProbe.Page("youtube.com");
-        foreach (var transition in new[] { WindowProbe.Page.Unknown, WindowProbe.Page.NoAccess })
-        {
-            Check(transition.NextCheckMs(video) == 400, "early recheck on missing domain");
-            Check(transition.NextCheckMs(transition) == 2000, "no repeated retry");
-            Check(git.NextCheckMs(transition) == 2000 && video.NextCheckMs(git) == 2000, "normal cadence");
-        }
+        Check(BrowserContinuity.Cadence(1) == 400 && BrowserContinuity.Cadence(2) == 900 &&
+              BrowserContinuity.Cadence(3) == 2000 && BrowserContinuity.Cadence(0) == 2000, "bounded recheck");
         var state = new DesktopPause();
         Check(!state.Suspended, "initially awake");
         state.Session(7);
@@ -116,7 +110,6 @@ public static partial class SensorChecks
                     bool conversation = prefix != "http://" && (host is "chatgpt.com" or "www.chatgpt.com" or "chat.openai.com") && path.Contains("/c/");
                     Check(parsed.Domain == host && parsed.ToString() == host, "only hostname retained");
                     Check(parsed.Title == (conversation ? "점근 표기법" : null), "only chat conversation has title");
-                    Check(WindowProbe.Academy(parsed.Domain) == (host == "login.uricpa.com"), "lecture requires host boundary");
                 }
         foreach (string other in new[]{"file:///C:/documents/a","chrome://history","edge://settings","http://localhost",
                      "http://user:pw@chatgpt.com","https://@chatgpt.com","http://localhost:5000","C:\\Downloads\\file",

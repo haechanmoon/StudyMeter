@@ -12,10 +12,8 @@ internal static class WindowProbe
     {
         internal static Page NoAccess => new("", Failed: true);
         internal static Page Unknown => new("");
-        // Only a transition away from a known domain can request one early
-        // recheck. This never changes how the unknown interval is classified.
-        internal int NextCheckMs(Page previous) =>
-            previous.Domain.Length != 0 && Domain.Length == 0 ? 400 : 2000;
+        internal long Stamp { get; init; }
+        internal bool FullScreenGap { get; init; }
         public override string ToString() => Domain;
     }
 
@@ -54,6 +52,28 @@ internal static class WindowProbe
            name is "주소 및 검색창" or "주소 및 검색 표시줄" or "주소 및 검색 창" or "주소 및 검색창, 검색주소창"
              or "Address and search bar" or "Address and search field" or "Address bar and search"
              or "Address bar" or "주소 표시줄" or "검색주소창" or "주소 및 검색" or "アドレス検索バー";
+
+    [StructLayout(LayoutKind.Sequential)] struct Bounds { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Bounds Screen, Work; public uint Flags; }
+    [DllImport("user32")] static extern bool GetWindowRect(nint window, out Bounds frame);
+    [DllImport("user32")] static extern nint MonitorFromWindow(nint window, uint flags);
+    [DllImport("user32")] static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+
+    static bool FullScreen(nint window)
+    {
+        var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetWindowRect(window, out var frame) || !GetMonitorInfoW(MonitorFromWindow(window, 0), ref monitor))
+            return false;
+        var r = monitor.Screen;
+        return frame.Left <= r.Left && frame.Top <= r.Top && frame.Right >= r.Right && frame.Bottom >= r.Bottom;
+    }
+
+    static long Stamp(string text) => text.Length == 0 || PrivateCaption(text) ? 0 :
+        ((long)text.Length << 32) | (uint)StringComparer.Ordinal.GetHashCode(text);
+
+    internal static bool StillSame(DesktopForeground front, Page page) =>
+        front.IsCurrent && page.Stamp != 0 && page.Stamp == Stamp(Caption(front.Window)) &&
+        (!page.FullScreenGap || FullScreen(front.Window));
 
     static string Caption(nint window)
     {
@@ -180,7 +200,7 @@ internal static class WindowProbe
     // Inspect only browser chrome. Do not walk the web document, collect field
     // values from the page, read focused text, or inspect a background window.
     // Always call from a worker thread so unresponsive UI providers cannot block WPF.
-    public static Page ReadPage(DesktopForeground front, CancellationToken cancel)
+    public static Page ReadPage(DesktopForeground front, CancellationToken cancel, bool rawOnly = false)
     {
         if (!front.IsCurrent || cancel.IsCancellationRequested) return Page.Unknown;
         string caption = Caption(front.Window);
@@ -191,11 +211,11 @@ internal static class WindowProbe
         if (PrivateCaption(root.Current.Name)) return Page.Unknown;
         var walker = TreeWalker.ControlViewWalker;
         AutomationElement? address = null;
-        int remaining = 220;
+        int remaining = 360;
         bool hidden = false;
         void Inspect(AutomationElement parent, int depth, bool insideBar)
         {
-            if (depth >= 12) return;
+            if (depth >= 16) return;
             for (var item = walker.GetFirstChild(parent); item != null; item = walker.GetNextSibling(item))
             {
                 if (hidden || --remaining < 0 || cancel.IsCancellationRequested || front != DesktopForeground.Current) return;
@@ -209,7 +229,8 @@ internal static class WindowProbe
                 if (type == ControlType.Document || type == ControlType.List || type == ControlType.Menu ||
                     type == ControlType.MenuBar || type == ControlType.TabItem || type == ControlType.Tab ||
                     type == ControlType.Tree || type == ControlType.Text) continue;
-                if (type == ControlType.Edit)
+                if (type == ControlType.Edit || type == ControlType.ComboBox &&
+                    (info.AutomationId == "addressEditBox" || info.ClassName == "OmniboxViewViews"))
                 {
                     if (info.IsPassword || info.IsOffscreen) continue;
                     if ((insideBar || info.AutomationId == "addressEditBox" || info.ClassName == "OmniboxViewViews") &&
@@ -225,9 +246,24 @@ internal static class WindowProbe
             }
         }
 
-        Inspect(root, 0, false);
+        if (!rawOnly) Inspect(root, 0, false);
         if (hidden || cancel.IsCancellationRequested || !front.IsCurrent) return Page.Unknown;
-        if (remaining < 0 || address is null) return Page.NoAccess;
+        if (address == null || remaining < 0)
+        {
+            // Some Chromium providers expose the omnibox only in the raw view.
+            // The same document/password/private-mode guards apply on both passes.
+            address = null;
+            remaining = 540;
+            walker = TreeWalker.RawViewWalker;
+            Inspect(root, 0, false);
+            if (hidden || cancel.IsCancellationRequested || !front.IsCurrent || PrivateCaption(root.Current.Name))
+                return Page.Unknown;
+        }
+        if (remaining < 0) return Page.NoAccess;
+        if (address is null)
+            return FullScreen(front.Window) && Caption(front.Window) == caption
+                ? Page.NoAccess with { Stamp = Stamp(caption), FullScreenGap = true }
+                : Page.NoAccess;
         if (address.Current.HasKeyboardFocus || address.Current.IsPassword) return Page.Unknown;
         if (!address.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) || raw is not ValuePattern value)
             return Page.NoAccess;
@@ -236,7 +272,7 @@ internal static class WindowProbe
             TryFocusedDocument(front, root, AutomationElement.FocusedElement, cancel, out var document) ? document : null);
         if (cancel.IsCancellationRequested || !front.IsCurrent || address.Current.HasKeyboardFocus ||
             value.Current.Value != original || Caption(front.Window) != caption) return Page.Unknown;
-        return result;
+        return result.Domain.Length == 0 ? Page.Unknown : result with { Stamp = Stamp(caption) };
     }
 
     // Full URLs and the browser caption never enter the study ledger.
@@ -246,8 +282,6 @@ internal static class WindowProbe
             return Page.Unknown;
         return new(domain, ConversationTitle.Browser(address, windowTitle, readDocumentName));
     }
-
-    internal static bool Academy(string domain) => domain == "uricpa.com" || domain.EndsWith(".uricpa.com", StringComparison.Ordinal);
 
     internal static bool BrowserSession(string session, string id)
     {

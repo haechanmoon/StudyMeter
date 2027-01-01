@@ -287,6 +287,12 @@ internal sealed partial class Desk
                 label = Pair(name, Sym("\uE76C", 10, Muted), 5);
                 label.HorizontalAlignment = HorizontalAlignment.Left;
             }
+            var reason = store.BrowserReason(a);
+            if (reason != null && filter == StudyKind.Unclear && !weekly && !history)
+            {
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+                label = Pair(name, Txt(reason, 11, false, Muted), 7);
+            }
             var icon = Box(ActivityIcon(a));
             icon.Width = 20;
             var info = Pair(icon, label, compact ? 8 : 13, true);
@@ -300,7 +306,7 @@ internal sealed partial class Desk
             var text = $"{a.Name}, {(live ? "공부 중" : KindLabel(a.Kind))}, {ActivityTime(a.Ms)}";
             var row = Btn(Pair(info, clock, 6), () => { }, text, null, height, inset, true);
             string source = a.Domain.Length > 0 && !weekly ? a.App + " · " + a.Domain : a.Name;
-            row.ToolTip = a.IsChat ? "대화별 공부 시간 보기" : source + " 분류 수정";
+            row.ToolTip = a.IsChat ? "대화별 공부 시간 보기" : reason == null ? source + " 분류 수정" : source + " — " + reason;
             row.Click += (_, _) => OpenActivity(row, a, weekly);
             if (count++ == 0) panel.Children.Add(row);
             else
