@@ -1,4 +1,4 @@
-name: StudyMeter Windows published beta
+name: StudyMeter Windows published release
 on:
   push:
     branches: [windows]
@@ -12,12 +12,12 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: bf0cb44d4c9ba0d53582a709fc252d2ce7c21bc79c77d3aad14d3006610fae99
-            setup: 6b1c7beef6f4adcf4bc25071463edc0a8d1bdcc1469c662bcbeb7aa6d26a2e12
+            digest: 2a41124bd51bf7ec5b6ef01f7658a6f48d7f11ff8c921f7c39142b00769e1685
+            setup: 640c978cff46c1ba02dc103b9f4a58535dbf491514049b4a0c2f0b59991f1fea
           - runner: windows-11-arm
             arch: arm64
-            digest: 7df2e9670d33b2f106a7d69665dd3f3d445e7d28b19c20605a18bb1d97d170ce
-            setup: f823b59da587d28a614fe892107db4dc22e048b3802122331a0a8c6c0e9abb20
+            digest: 2ef1411aa41df2d91328a2addee7113f271a12b670ec349ee889b2081f2b960a
+            setup: 1f9ad741c33d9f1ea589f5c3a4213b46c90f427cb36d6e01a7307b9278f42a33
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -25,12 +25,12 @@ jobs:
         shell: pwsh
         run: |
           $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
-          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.6"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.1"
           $setup = "StudyMeter-Setup-${{ matrix.arch }}.exe"
           $files = @{
             $setup = '${{ matrix.setup }}'
-            'windows.json' = '1f59a8c20a4e1d8c0eee20dec2b214d88c8a858d93bdb724f0650f1042d854ff'
-            'SHA256SUMS.txt' = '058feb8bbea777f0a62c942f138104545f06630451fc98b905fd88d336185774'
+            'windows.json' = 'ed62bbf333579782143bbe294d243af9b95824c956774178ec80b67a46ba4eb8'
+            'SHA256SUMS.txt' = 'c3fbcc449175a77032c7ae6175613b29dea7ab79e06964a77fca8d2d6fbaed43'
           }
           foreach ($file in $files.Keys) {
             curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$file" -o "$file"
@@ -44,6 +44,12 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 -Path $name).Hash
           if ($hash -ne '${{ matrix.digest }}') { throw "Unexpected digest $hash" }
           Write-Host "PASS verified SHA256 $hash"
+          # Previous beta clients download the same executable from a legacy tag.
+          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "${base}-beta.0/$name" -o bridge.exe
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash bridge.exe).Hash -ne $hash) { throw 'Bridge payload mismatch' }
+          curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "${base}-beta.0/windows.json" -o bridge.json
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash bridge.json).Hash -ne 'db075f925bb2b98ee814aa4a867547686688f8c93fe3ce35ea8458613e7d0125') { throw 'Bridge manifest mismatch' }
+          Write-Host "PASS beta transition payload and manifest"
           $p = Start-Process -FilePath ".\$name" -ArgumentList '--ui-check','shots' -PassThru -NoNewWindow
           if (!$p.WaitForExit(240000)) { throw 'Timed out' }
           if (Test-Path shots/failure.txt) { Get-Content shots/failure.txt }
