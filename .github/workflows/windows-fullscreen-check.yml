@@ -9,8 +9,6 @@ jobs:
   fullscreen:
     runs-on: windows-2025
     timeout-minutes: 6
-    env:
-      RUNNER_ENVIRONMENT: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,7 +62,11 @@ jobs:
           ''' + s[b:]
           p.write_text(s)
       - name: Isolated Chrome playback
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: dotnet run --project Windows/ProbeSmoke -c Release -- chrome
       - name: Isolated Edge playback
         if: always()
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: dotnet run --project Windows/ProbeSmoke -c Release -- msedge
