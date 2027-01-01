@@ -1,0 +1,46 @@
+name: Browser profile signals
+on:
+  push:
+    branches: [windows]
+    paths: ['.github/workflows/windows-profile-check.yml']
+permissions:
+  contents: read
+jobs:
+  browsers:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare marker positions on synthetic tabs only
+        shell: python
+        run: |
+          from pathlib import Path
+          p=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
+          src=p.read_text().replace('int split = page.LastIndexOfAny', 'int split = page.LastIndexOfAny').replace('if (AmbiguousMode(caption, rootName, found.NormalAvatar))', '''if (caption.Contains("StudyMeter-QA-"))
+                  {
+                      static string Shape(string s) {
+                          int i=s.IndexOf("StudyMeter-QA-",StringComparison.Ordinal);
+                          if(i<0) return "no-fixture";
+                          var segment=s[i..];
+                          return string.Join("/",segment.Contains("Google Chrome"),segment.EndsWith("Google Chrome"),segment.Contains("Microsoft Edge"),segment.EndsWith("Microsoft Edge"),segment.Length);
+                      }
+                      Console.WriteLine($"Signals: avatar={found.NormalAvatar} caption={Shape(caption)} root={Shape(rootName)} equal={rootName==caption} rootPrivate={PrivateCaption(rootName)}");
+                  }
+                  if (AmbiguousMode(caption, rootName, found.NormalAvatar))''')
+          p.write_text(src)
+          p=Path('Windows/ProbeSmoke/Program.cs')
+          p.write_text(p.read_text().replace('TotalSeconds < 28','TotalSeconds < 6'))
+      - name: Chrome foreground tab changes
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dotnet run --project Windows/ProbeSmoke -c Release -- chrome
+      - name: Edge foreground tab changes
+        if: always()
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dotnet run --project Windows/ProbeSmoke -c Release -- msedge
