@@ -20,10 +20,10 @@ jobs:
         run: |
           from pathlib import Path
           a=Path('Windows/ProbeSmoke/Program.cs')
-          s=a.read_text().replace('"--window-size=960,700"', '"--lang=ko","--window-size=960,700"')
+          s=a.read_text(encoding="utf-8").replace('"--window-size=960,700"', '"--lang=ko","--window-size=960,700"')
           a.write_text(s,encoding='utf-8')
           p=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
-          s=p.read_text().replace('var type = info.ControlType;', '''var type = info.ControlType;
+          s=p.read_text(encoding="utf-8").replace('var type = info.ControlType;', '''var type = info.ControlType;
                           if(!rawOnly && type!=ControlType.Document && type!=ControlType.Text)
                               Console.WriteLine($"TRACE {depth} {type.ProgrammaticName} {info.ClassName} {info.AutomationId} {info.IsOffscreen} {((type==ControlType.Edit || type==ControlType.ToolBar)?info.Name:"")}");''')
           p.write_text(s,encoding='utf-8')
