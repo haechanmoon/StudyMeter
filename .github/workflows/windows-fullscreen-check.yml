@@ -73,13 +73,13 @@ jobs:
           ''' + s[b:]
           p.write_text(s)
           w=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
-          w.write_text(w.read_text().replace('static bool FullScreen(nint window)', 'public static bool FullScreen(nint window)'))
+          w.write_text(w.read_text(encoding='utf-8').replace('static bool FullScreen(nint window)', 'public static bool FullScreen(nint window)'),encoding='utf-8')
       - name: Isolated Chrome playback
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: dotnet run --project Windows/ProbeSmoke -c Release -- chrome
       - name: Isolated Edge playback
-        if: always()
+        if: success()
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: dotnet run --project Windows/ProbeSmoke -c Release -- msedge
