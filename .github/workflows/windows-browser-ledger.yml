@@ -3,22 +3,28 @@ on:
   push:
     branches: [windows]
     paths: ['.github/workflows/windows-browser-ledger.yml']
-permissions: {}
+permissions:
+  contents: write
 jobs:
   ledger:
     if: github.repository == 'haechanmoon/StudyMeter' && github.ref == 'refs/heads/windows'
     strategy:
       fail-fast: false
       matrix:
-        profile: [normal, lesson, korean, guest, incognito, inprivate]
+        profile: [lesson, korean, normal, chatgpt, gemini, youtube, bookmarks, incognito, guest, edge, inprivate, busy]
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
-      - name: Download public 2.2.3 baseline
+      - name: Download the exact tested Windows executable
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl.exe -fsSL --proto '=https' --proto-redir '=https' 'https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.3/StudyMeter-Windows-x64.exe' -o meter.exe
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash meter.exe).Hash -ne '39b7d8a713674b2f83b3b3dd6ac9752343f5aae4a1621f1105abb5f368299c90') { throw 'Unexpected package' }
+          $r = gh api "repos/$env:GITHUB_REPOSITORY/releases/506513287" | ConvertFrom-Json
+          if (!$r.draft -or $r.target_commitish -ne '46b29c61aba2fa3304422d5543c098113283b175') { throw 'Unexpected candidate' }
+          $id = ($r.assets | Where-Object { $_.name -eq 'StudyMeter-Windows-x64.exe' }).id
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' > meter.exe
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash meter.exe).Hash -ne 'd43451469795a18d18f0a3f29f531df1fec60d84dabb1be9ecfe686bfe3854fd') { throw 'Unexpected package' }
       - name: Check only synthetic history in a disposable hosted account
         shell: python
         env:
@@ -109,11 +115,10 @@ jobs:
                   if host in sites and sites[host]==r['Kind']:totals[host]+=r['Ms']
                   print("sample",r["App"]=="Google Chrome",host if host in sites else "unknown",r["Kind"],r["Ms"])
           print('RESULT',profile,totals,flush=True)
-          if profile in ('lesson','korean'):
-              assert hits>=18 and unknown>10000 and sum(totals.values())==0, 'Check if baseline reproduces false privacy'
-          elif private:
+          if private:
               assert hits>=18 and unknown>10000 and sum(totals.values())==0
           elif test:
               assert min(totals.values())>=10000
           else:
               assert min(totals.values())>=5000
+              if profile in ("lesson","korean"): assert sum(totals.values())>32000
