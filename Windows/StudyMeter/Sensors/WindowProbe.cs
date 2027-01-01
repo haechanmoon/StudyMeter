@@ -237,6 +237,9 @@ internal static class WindowProbe
                     if (info.IsPassword || info.IsOffscreen) continue;
                     if ((insideBar || info.AutomationId == "addressEditBox" || role == "OmniboxViewViews") &&
                         AddressBar(info.AutomationId, role, info.Name, insideBar, location)) address = item;
+                    // Some providers expose a container plus the actual edit child.
+                    if (type == ControlType.ComboBox)
+                        Inspect(item, depth + 1, insideBar, location || role == "LocationBarView");
                     continue;
                 }
                 if (type == ControlType.Button || type == ControlType.SplitButton || toolbar)
@@ -270,10 +273,13 @@ internal static class WindowProbe
 
     // Read only a positively identified, visible, unfocused omnibox. Never use
     // the clipboard or the text of a document or the page's input controls.
-    static Func<string>? Reader(AutomationElement address)
+    static Func<string>? Reader(AutomationElement address, bool rawView)
     {
         if (address.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) && raw is ValuePattern value)
-            return () => value.Current.Value;
+        {
+            if (!rawView || !string.IsNullOrWhiteSpace(value.Current.Value))
+                return () => value.Current.Value;
+        }
         if (address.Current.ControlType == ControlType.Edit &&
             address.TryGetCurrentPattern(TextPattern.Pattern, out var alternate) && alternate is TextPattern text)
             return () => text.DocumentRange.GetText(8193);
@@ -291,7 +297,7 @@ internal static class WindowProbe
         if (found.Exhausted) return Page.NoAccess with { Issue = BrowserIssue.Limit };
         if (found.Address is not { } address) return Page.NoAccess with { Issue = BrowserIssue.Missing };
         if (Editing(address)) return Page.Unknown with { Issue = BrowserIssue.Editing };
-        var read = Reader(address);
+        var read = Reader(address, raw);
         if (read == null) return Page.NoAccess with { Issue = BrowserIssue.Value };
         var original = read();
         if (string.IsNullOrWhiteSpace(original)) return Page.NoAccess with { Issue = BrowserIssue.Value };

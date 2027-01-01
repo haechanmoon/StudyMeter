@@ -146,6 +146,19 @@ internal static class Program
         server.Start();
         var serving = Serve(server, ct.Token);
         int port = ((IPEndPoint)server.LocalEndpoint).Port;
+        if (args is ["chrome"])
+        {
+            // A bookmark label must not turn a normal window into a private one.
+            var sub = profile.CreateSubdirectory("Default");
+            File.WriteAllText(Path.Combine(sub.FullName,"Preferences"), """{"bookmark_bar":{"show_on_all_tabs":true}}""");
+            File.WriteAllText(Path.Combine(sub.FullName,"Bookmarks"), """
+                {"version":1,"roots":{
+                "bookmark_bar":{"id":"1","name":"Bookmarks bar","type":"folder","children":[
+                    {"id":"4","type":"url","name":"incognito tutorial","url":"https://example.org/"}]},
+                "other":{"id":"2","name":"Other","type":"folder","children":[]},
+                "synced":{"id":"3","name":"Mobile","type":"folder","children":[]}}}
+                """);
+        }
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
         foreach (var option in new[]
         {
@@ -153,7 +166,7 @@ internal static class Program
             "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
             "--disable-background-mode", "--disable-extensions", "--no-proxy-server",
             "--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND",
-            "--window-size=960,700", "--window-position=0,0", "--new-window", $"http://study.localhost:{port}/first"
+            "--lang=ko", "--window-size=960,700", "--window-position=0,0", "--new-window", $"http://study.localhost:{port}/first"
         }) start.ArgumentList.Add(option);
         using var browser = Process.Start(start) ?? throw new InvalidOperationException();
         try
