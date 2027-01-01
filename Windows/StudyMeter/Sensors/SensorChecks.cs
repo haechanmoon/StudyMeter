@@ -76,12 +76,18 @@ public static partial class SensorChecks
         Check(WindowProbe.ProfileHidden("Guest") && !WindowProbe.ProfileHidden("Guest lecture"), "guest profile");
         foreach (string term in new[] { "Incognito", "게스트", "시크릿 모드", "Guest mode", "InPrivate" })
         {
-            string lesson = term + " explained - Google Chrome";
+            string lesson = "web-101 " + term + " explained - Google Chrome";
             Check(!WindowProbe.AmbiguousMode(lesson, lesson, true), "verified ordinary lesson");
             Check(WindowProbe.AmbiguousMode(lesson, lesson, false), "no profile evidence");
             Check(WindowProbe.AmbiguousMode(lesson, lesson + " (" + term + ")", true), "private root suffix");
             Check(WindowProbe.AmbiguousMode("Course - Google Chrome (" + term + ")", "", true), "protected mode after browser");
             Check(WindowProbe.AmbiguousMode("Course - " + term + " - Google Chrome", "", true), "protected mode before browser");
+        }
+        foreach (string browser in new[] { " - Chrome", " — Microsoft\u200b Edge", " - Microsoft\u00a0Edge", " - Google Chrome" })
+        {
+            var caption = "QA-45 게스트 역할" + browser;
+            Check(!WindowProbe.AmbiguousMode(caption, caption, true), "localized browser name");
+            Check(WindowProbe.AmbiguousMode(caption, caption, false), "avatar required regardless of locale");
         }
         Check(WindowProbe.AmbiguousMode("Plain - Google Chrome", "시크릿 모드", true), "independent privacy label");
         var state = new DesktopPause();

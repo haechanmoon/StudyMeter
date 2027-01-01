@@ -310,14 +310,22 @@ internal static class WindowProbe
     {
         if (!PrivateCaption(caption) && !PrivateCaption(rootName)) return false;
         if (!normalAvatar) return true;
-        string[] suffixes = [" - Google Chrome", " — Microsoft Edge", " – Microsoft Edge", " - Microsoft Edge"];
+        static string NormalizeLabel(string label) =>
+            new(label.Where(ch => char.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.Format)
+                .Select(ch => char.IsWhiteSpace(ch) ? ' ' : ch is '–' or '—' or '−' ? '-' : ch).ToArray());
+        caption = NormalizeLabel(caption);
+        rootName = NormalizeLabel(rootName);
+        string[] suffixes = [" - Google Chrome", " - Chrome", " - Microsoft Edge"];
         foreach (string suffix in suffixes)
         {
             if (!caption.EndsWith(suffix, StringComparison.Ordinal)) continue;
             string page = caption[..^suffix.Length];
             if (PrivateCaption(rootName) && rootName != caption && rootName != page) return true;
-            int split = page.LastIndexOfAny(['–', '—', '-', '|', '(', '[']);
-            if (split >= 0 && PrivateCaption(page[(split + 1)..])) return true;
+            foreach (string divider in new[] { " - ", " | ", " (", " [" })
+            {
+                int split = page.LastIndexOf(divider, StringComparison.Ordinal);
+                if (split >= 0 && PrivateCaption(page[(split + divider.Length)..])) return true;
+            }
             return false;
         }
         return true;
