@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [ko, en, bookmarks, busy]
+        profile: [ko, bookmarks, busy, tabs, legacy]
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
@@ -66,18 +66,25 @@ jobs:
           httpd=ThreadingHTTPServer(('127.0.0.1',0),Request)
           port=httpd.server_port
           Thread(target=httpd.serve_forever,daemon=True).start()
+          def move(i):
+              # Move inside the hosted desktop only so machine idle time does not become absence.
+              c.windll.user32.mouse_event(1,1 if i%2 else -1,0,0,0)
+          move(0)
           meter=sp.Popen([str(Path('meter.exe').absolute()),'--background'])
           time.sleep(4)
           chrome=Path(os.environ['PROGRAMFILES'])/'Google/Chrome/Application/chrome.exe'
-          app=sp.Popen([str(chrome),'--user-data-dir='+str(temp),'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--lang='+locale,'--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND','--window-size=960,700',f'http://study.localhost:{port}/'])
+          extra=['--disable-features=UiaProvider'] if profile=='legacy' else []
+          if profile=='tabs': extra+=['about:blank']*18
+          app=sp.Popen([str(chrome),'--user-data-dir='+str(temp),'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--lang='+locale,'--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND','--window-size=960,700',f'http://study.localhost:{port}/',*extra])
           hits=0
-          for i in range(40):
+          for i in range(56):
+              move(i)
               time.sleep(1)
               pid=c.c_long()
               c.windll.user32.GetWindowThreadProcessId(c.windll.user32.GetForegroundWindow(),c.byref(pid))
               hits+=pid.value==app.pid
           app.terminate()
-          time.sleep(4)
+          time.sleep(5)
           print('Foreground',hits,'exit',meter.poll())
           totals={h:0 for h in sites}
           for f in (folder/'Days').glob('*.json'):
