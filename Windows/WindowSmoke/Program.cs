@@ -26,6 +26,7 @@ internal sealed partial class Desk
             w.Show();
             w.ExerciseControls();
             CheckWritingMotion();
+            CheckWorkAreas(scratch.FullName);
             CheckPreviewExclusion(scratch.FullName);
             w.Checkpoint();
             if (w.leaving || !w.IsVisible) throw new InvalidOperationException("Checkpoint closed the app");

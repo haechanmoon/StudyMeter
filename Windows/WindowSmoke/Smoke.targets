@@ -5,5 +5,6 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'StudyMeter'">
     <Compile Include="$(MSBuildThisFileDirectory)Program.cs" Link="WindowSmoke.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)ScaleChecks.cs" Link="ScaleChecks.cs"/>
   </ItemGroup>
 </Project>
