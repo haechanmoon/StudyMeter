@@ -16,10 +16,10 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: b739470ce58d8b529dac432278e7ebbcf418a68a12d486210f2307de0240ae1a
+            digest: 12b54490d63e66e24258b7b9313f886c0cf42b2f7045a11cfca8fbdbf48c6939
           - runner: windows-11-arm
             arch: arm64
-            digest: 83d10c80a9a232c7cf4a3e2f53779b68582b11417980902ac8fb4f988e93ba3b
+            digest: 9dd0d9d5efd76878e8ae94a26fd644c7d421f2882e80809c5a9d53d0513d652c
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -39,6 +39,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          for ($tryIndex=0; $tryIndex -lt 26; $tryIndex++) {
+            $meta = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID" | ConvertFrom-Json
+            if (!$meta.draft -or $meta.target_commitish -ne '6212abad45966685c713dd22f3a64467cd0ca736') { throw 'Unexpected candidate' }
+            if ($meta.assets | Where-Object { $_.state -eq 'uploaded' -and $_.digest -eq 'sha256:${{ matrix.digest }}' }) { break }
+            Start-Sleep -Seconds 10
+          }
           $meta = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_ID" | ConvertFrom-Json
           if (!$meta.draft -or !$meta.prerelease -or $meta.tag_name -ne $env:TAG) { throw 'Unexpected release' }
           $name = "StudyMeter-Windows-$env:ARCH.exe"
