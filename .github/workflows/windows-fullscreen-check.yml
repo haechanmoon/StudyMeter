@@ -42,7 +42,7 @@ jobs:
                           let n=0;
                           setInterval(()=>{ctx.fillStyle=(n++%2?'#002244':'#113355');ctx.fillRect(0,0,480,320)},80);
                           recorder.ondataavailable=e=>{v.src=URL.createObjectURL(e.data);v.play()};
-                          v.onplaying=()=>{navigator.mediaSession.playbackState='playing';fetch('/playing')};
+                          v.onplaying=()=>{navigator.mediaSession.playbackState='playing';fetch('/playing');setTimeout(()=>{v.pause();navigator.mediaSession.playbackState='paused'},6000)};
                           recorder.start();
                           setTimeout(()=>recorder.stop(),7100);
                           </script>
@@ -53,7 +53,8 @@ jobs:
           b=s.index('        }\n        finally',a)
           s=s[:a]+'''            await Next.Task.WaitAsync(TimeSpan.FromSeconds(25));
                       Console.WriteLine("CHECK local WebM playback started");
-                      for (int i = 0; i < 6; i++)
+                      bool seen=false, stopped=false;
+                      for (int i = 0; i < 10; i++)
                       {
                           await Task.Delay(1000);
                           if (!DesktopForeground.Bind(browser.Id, Marker + " A")) continue;
@@ -67,8 +68,16 @@ jobs:
                           foreach(var entry in sessions.GetSessions())
                               Console.WriteLine($"CHECK match={WindowProbe.BrowserSession(entry.SourceAppUserModelId,browser.ProcessName.ToLowerInvariant())} status={entry.GetPlaybackInfo().PlaybackStatus} type={entry.GetPlaybackInfo().PlaybackType}");
                           Console.WriteLine($"CHECK full={WindowProbe.FullScreen(front.Window)} stamp={page.Stamp!=0} foreground={front.InForeground} visible={page.Domain=="study.localhost"} hidden={page.FullScreenGap} same={WindowProbe.StillSame(front,page)} signal={signal}");
+                          if (front.InForeground && WindowProbe.FullScreen(front.Window) && WindowProbe.StillSame(front,page) &&
+                              (page.FullScreenGap || page.Domain=="study.localhost" && store.LectureSite(page.Domain)))
+                          {
+                              if (signal && i < 5) seen=true;
+                              if (!signal && seen && i >= 7) stopped=true;
+                          }
                           if (page.Domain.Length!=0 && page.Domain!="study.localhost") return 4;
                       }
+                      if (!seen || !stopped) throw new Exception($"Detection: play={seen}, pause={stopped}");
+                      Console.WriteLine("PASS full-screen browser video playing and paused");
                       return 0;
           ''' + s[b:]
           p.write_text(s)

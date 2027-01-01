@@ -1,3 +1,5 @@
+using Windows.Media;
+using Playback = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 namespace StudyMeter;
 
 public static partial class SensorChecks
@@ -133,6 +135,10 @@ public static partial class SensorChecks
             "no document name on the homepage");
         Check(ConversationTitle.Desktop("ChatGPT", "ChatGPT", "ChatGPT", () => "자료구조") == "자료구조",
             "desktop selected conversation fallback");
+        foreach (var type in new MediaPlaybackType?[]{MediaPlaybackType.Video, MediaPlaybackType.Music, null, MediaPlaybackType.Image})
+        foreach (var status in new[]{Playback.Playing, Playback.Paused, Playback.Stopped, Playback.Closed})
+            Check(WindowProbe.Playing(status, type) == (status == Playback.Playing && type != MediaPlaybackType.Image),
+                "browser WebM, pause or stop");
         Check(WindowProbe.BrowserSession("Chrome", "chrome") && !WindowProbe.BrowserSession("Chrome", "msedge"), "Chrome media");
         Check(WindowProbe.BrowserSession("Microsoft.MicrosoftEdge", "msedge") &&
              !WindowProbe.BrowserSession("AnotherBrowser", "msedge"), "Edge media");

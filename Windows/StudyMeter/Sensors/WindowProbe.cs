@@ -297,6 +297,12 @@ internal static class WindowProbe
         };
     }
 
+    // Chrome and Edge both report real video with an audio track as Music
+    // on Windows. The caller separately verifies the registered foreground
+    // host, current window and caption. A paused browser never qualifies.
+    internal static bool Playing(GlobalSystemMediaTransportControlsSessionPlaybackStatus status, MediaPlaybackType? type) =>
+        status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && type != MediaPlaybackType.Image;
+
     // Only status and source are relevant. Never read playback title or audio.
     public static async Task<bool> LecturePlayingAsync(string id, CancellationToken cancel)
     {
@@ -305,9 +311,7 @@ internal static class WindowProbe
         {
             if (!BrowserSession(session.SourceAppUserModelId, id)) continue;
             var status = session.GetPlaybackInfo();
-            if (status.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing &&
-                status.PlaybackType != MediaPlaybackType.Music && status.PlaybackType != MediaPlaybackType.Image)
-                return true;
+            if (Playing(status.PlaybackStatus, status.PlaybackType)) return true;
         }
         return false;
     }
