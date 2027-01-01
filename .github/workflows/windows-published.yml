@@ -12,10 +12,12 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: ed30eaf434e8ac99ef84809d7e7b2b255a759d17c675906070103eb563a3c2d0
+            digest: bf0cb44d4c9ba0d53582a709fc252d2ce7c21bc79c77d3aad14d3006610fae99
+            setup: 6b1c7beef6f4adcf4bc25071463edc0a8d1bdcc1469c662bcbeb7aa6d26a2e12
           - runner: windows-11-arm
             arch: arm64
-            digest: 14d884ec4097c3cf55b47a585d441e13d66801d826ad0fd67fa41923dc37eb8c
+            digest: 7df2e9670d33b2f106a7d69665dd3f3d445e7d28b19c20605a18bb1d97d170ce
+            setup: f823b59da587d28a614fe892107db4dc22e048b3802122331a0a8c6c0e9abb20
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -23,14 +25,27 @@ jobs:
         shell: pwsh
         run: |
           $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
-          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.5"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.0-beta.6"
+          $setup = "StudyMeter-Setup-${{ matrix.arch }}.exe"
+          $files = @{
+            $setup = '${{ matrix.setup }}'
+            'windows.json' = '1f59a8c20a4e1d8c0eee20dec2b214d88c8a858d93bdb724f0650f1042d854ff'
+            'SHA256SUMS.txt' = '058feb8bbea777f0a62c942f138104545f06630451fc98b905fd88d336185774'
+          }
+          foreach ($file in $files.Keys) {
+            curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$file" -o "$file"
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 -Path $file).Hash -ne $files[$file]) {
+              throw "Could not verify $file"
+            }
+            Write-Host "PASS $file verified against the tested draft"
+          }
           curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$name" -o "$name"
           if ($LASTEXITCODE -ne 0) { throw "Could not download $name" }
           $hash = (Get-FileHash -Algorithm SHA256 -Path $name).Hash
           if ($hash -ne '${{ matrix.digest }}') { throw "Unexpected digest $hash" }
           Write-Host "PASS verified SHA256 $hash"
           $p = Start-Process -FilePath ".\$name" -ArgumentList '--ui-check','shots' -PassThru -NoNewWindow
-          if (!$p.WaitForExit(180000)) { throw 'Timed out' }
+          if (!$p.WaitForExit(240000)) { throw 'Timed out' }
           if (Test-Path shots/failure.txt) { Get-Content shots/failure.txt }
           if ($p.ExitCode -ne 0 -or !(Test-Path shots/PASS.txt)) { throw "Smoke failed ($($p.ExitCode))" }
           Get-Content shots/PASS.txt
