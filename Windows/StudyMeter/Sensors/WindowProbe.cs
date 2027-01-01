@@ -6,7 +6,7 @@ using Windows.Media.Control;
 
 namespace StudyMeter;
 
-internal enum BrowserIssue { None, Changed, Privacy, Missing, Limit, Editing, Value, Format, Access, Timeout, FullScreen }
+internal enum BrowserIssue { None, Changed, Privacy, Missing, Limit, Editing, Value, Format, Access, Timeout, FullScreen, CaptionUnavailable, AmbiguousCaption, ToolbarPrivacy }
 
 internal static class WindowProbe
 {
@@ -77,7 +77,7 @@ internal static class WindowProbe
         return frame.Left <= r.Left && frame.Top <= r.Top && frame.Right >= r.Right && frame.Bottom >= r.Bottom;
     }
 
-    static long Stamp(string text) => text.Length == 0 || PrivateCaption(text) ? 0 :
+    static long Stamp(string text) => text.Length == 0 ? 0 :
         ((long)text.Length << 32) | (uint)StringComparer.Ordinal.GetHashCode(text);
 
     internal static bool StillSame(DesktopForeground front, Page page) =>
@@ -86,7 +86,7 @@ internal static class WindowProbe
 
     static string Caption(nint window)
     {
-        var value = new StringBuilder(1024);
+        var value = new StringBuilder(8192);
         int size = GetWindowTextW(window, value, value.Capacity);
         return size == 0 || size >= value.Capacity - 1 ? "" : value.ToString();
     }
@@ -208,11 +208,11 @@ internal static class WindowProbe
 
     // Scan browser chrome only. Stop after the *whole* navigation toolbar, not
     // at the omnibox: Chrome may signal a private window only on its avatar.
-    static (AutomationElement? Address, bool Hidden, bool Exhausted) FindBar(
+    static (AutomationElement? Address, bool Hidden, bool Exhausted, bool NormalAvatar, bool OtherSignal) FindBar(
         AutomationElement root, DesktopForeground front, TreeWalker walker, int remaining, CancellationToken cancel)
     {
         AutomationElement? address = null;
-        bool hidden = false, complete = false, profile = false;
+        bool hidden = false, complete = false, profile = false, otherSignal = false;
         void Inspect(AutomationElement parent, int depth, bool insideBar, bool location)
         {
             if (depth >= 16) return;
@@ -245,8 +245,21 @@ internal static class WindowProbe
                 if (type == ControlType.Button || type == ControlType.SplitButton || toolbar)
                 {
                     var label = info.Name;
-                    if (PrivateCaption(label) || ProfileHidden(label)) { hidden = true; return; }
-                    if (role is "AvatarToolbarButton" or "EdgeAvatarToolbarButton") profile = true;
+                    // Only the browser's own profile control can resolve conflicting
+                    // labels. Action names are not themselves a browsing mode.
+                    bool signal = PrivateCaption(label) || ProfileHidden(label);
+                    if (role is "AvatarToolbarButton" or "EdgeAvatarToolbarButton")
+                    {
+                        if (signal) { hidden = true; return; }
+                        if (insideBar && !info.IsOffscreen && !string.IsNullOrWhiteSpace(label)) profile = true;
+                    }
+                    else if (signal)
+                    {
+                        if (toolbar || role.Contains("Private", StringComparison.OrdinalIgnoreCase) ||
+                            role.Contains("Incognito", StringComparison.OrdinalIgnoreCase) ||
+                            role.Contains("Guest", StringComparison.OrdinalIgnoreCase)) { hidden = true; return; }
+                        otherSignal = true;
+                    }
                     if (!toolbar) continue;
                 }
                 Inspect(item, depth + 1, insideBar || toolbar, location || role == "LocationBarView");
@@ -259,7 +272,7 @@ internal static class WindowProbe
             }
         }
         Inspect(root, 0, false, false);
-        return (address, hidden, remaining < 0);
+        return (address, hidden, remaining < 0, complete && profile, otherSignal);
     }
 
     internal static bool SkipBranch(string role) => role is
@@ -289,22 +302,51 @@ internal static class WindowProbe
     static bool Editing(AutomationElement address) =>
         address.Current.IsPassword || address.Current.HasKeyboardFocus || address.Current.IsOffscreen;
 
+    // A lesson title can contain "incognito". Only discount that word in
+    // the page portion of a standard caption, with a visible browser avatar.
+    // Explicit mode suffixes, unrecognised decorations and missing evidence
+    // remain private. Never use the title as a substitute for an address.
+    internal static bool AmbiguousMode(string caption, string rootName, bool normalAvatar)
+    {
+        if (!PrivateCaption(caption) && !PrivateCaption(rootName)) return false;
+        if (!normalAvatar) return true;
+        string[] suffixes = [" - Google Chrome", " — Microsoft Edge", " – Microsoft Edge", " - Microsoft Edge"];
+        foreach (string suffix in suffixes)
+        {
+            if (!caption.EndsWith(suffix, StringComparison.Ordinal)) continue;
+            string page = caption[..^suffix.Length];
+            if (PrivateCaption(rootName) && rootName != caption && rootName != page) return true;
+            int split = page.LastIndexOfAny(['–', '—', '-', '|', '(', '[']);
+            if (split >= 0 && PrivateCaption(page[(split + 1)..])) return true;
+            return false;
+        }
+        return true;
+    }
+
     static Page ReadBar(DesktopForeground front, AutomationElement root, string caption, CancellationToken cancel, bool raw)
     {
         var found = FindBar(root, front, raw ? TreeWalker.RawViewWalker : TreeWalker.ControlViewWalker, raw ? 540 : 360, cancel);
-        if (found.Hidden || PrivateCaption(root.Current.Name)) return Page.Blocked;
+        if (found.Hidden) return Page.Blocked;
         if (cancel.IsCancellationRequested || !front.IsCurrent) return Page.Unknown;
         if (found.Exhausted) return Page.NoAccess with { Issue = BrowserIssue.Limit };
+        if (found.OtherSignal && !found.NormalAvatar)
+            return Page.Blocked with { Issue = BrowserIssue.ToolbarPrivacy };
+        string rootName = root.Current.Name;
+        if (AmbiguousMode(caption, rootName, found.NormalAvatar))
+            return Page.Blocked with { Issue = BrowserIssue.AmbiguousCaption };
         if (found.Address is not { } address) return Page.NoAccess with { Issue = BrowserIssue.Missing };
         if (Editing(address)) return Page.Unknown with { Issue = BrowserIssue.Editing };
         var read = Reader(address, raw);
         if (read == null) return Page.NoAccess with { Issue = BrowserIssue.Value };
         var original = read();
         if (string.IsNullOrWhiteSpace(original)) return Page.NoAccess with { Issue = BrowserIssue.Value };
-        var result = Parse(original, caption, () =>
+        // On conflicting page text keep only the verified host, never a chat title.
+        var result = PrivateCaption(caption) || PrivateCaption(rootName)
+            ? new Page(StudyStore.Host(original) ?? "")
+            : Parse(original, caption, () =>
             TryFocusedDocument(front, root, AutomationElement.FocusedElement, cancel, out var document) ? document : null);
         if (cancel.IsCancellationRequested || !front.IsCurrent || Editing(address) ||
-            read() != original || Caption(front.Window) != caption) return Page.Unknown;
+            read() != original || Caption(front.Window) != caption || root.Current.Name != rootName) return Page.Unknown;
         return result.Domain.Length == 0 ? Page.Unknown with { Issue = BrowserIssue.Format } : result with { Stamp = Stamp(caption) };
     }
 
@@ -312,10 +354,9 @@ internal static class WindowProbe
     {
         if (!front.IsCurrent || cancel.IsCancellationRequested) return Page.Unknown;
         string caption = Caption(front.Window);
-        if (caption.Length == 0 || PrivateCaption(caption)) return Page.Blocked;
+        if (caption.Length == 0) return Page.Blocked with { Issue = BrowserIssue.CaptionUnavailable };
         var root = AutomationElement.FromHandle(front.Window);
         if (root == null || root.Current.ProcessId != front.Pid) return Page.NoAccess;
-        if (PrivateCaption(root.Current.Name)) return Page.Blocked;
         bool missing = true;
         if (!rawOnly)
         {

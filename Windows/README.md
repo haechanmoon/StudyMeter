@@ -4,7 +4,7 @@
 
 ## 처음 사용하기
 
-1. [윈도우 2.2.3 정식판](https://github.com/haechanmoon/StudyMeter/releases/tag/win-v2.2.3)에서 일반 Intel·AMD PC는 **StudyMeter-Setup-x64.exe**, Snapdragon 등 Windows on Arm PC는 **StudyMeter-Setup-arm64.exe**를 받으세요. Windows 10 2004 이상이 필요하며 Windows 11을 권장합니다.
+1. [윈도우 2.2.4 정식판](https://github.com/haechanmoon/StudyMeter/releases/tag/win-v2.2.4)에서 일반 Intel·AMD PC는 **StudyMeter-Setup-x64.exe**, Snapdragon 등 Windows on Arm PC는 **StudyMeter-Setup-arm64.exe**를 받으세요. Windows 10 2004 이상이 필요하며 Windows 11을 권장합니다.
 2. 기존 앱이 실행 중이면 작업 표시줄 아이콘을 오른쪽 클릭해 **StudyMeter 종료**를 누르세요. 설치 파일을 일반 사용자로 실행하면 시작 메뉴에 StudyMeter가 추가됩니다. .NET은 포함돼 있습니다. Windows 게시자 인증이 없어 경고가 뜰 수 있습니다. 다운로드 출처와 SHA256SUMS.txt가 일치하지 않거나 파일이 차단됐다면 실행을 멈추세요.
 3. 시작 안내에서 원하는 옵션을 고르고 **측정 시작**을 누르세요. 카메라와 글자 인식은 기본으로 꺼져 있습니다. 이 두 기능을 끈 상태로도 앱과 사이트를 구분합니다.
 4. 맥에서 받은 코드는 **스터디방 → 초대 코드로 참여**에 입력하세요. 방 이름과 방장을 확인한 뒤 닉네임으로 참여합니다. 새 방은 **방 만들기**에서 만든 후 **멤버 초대**로 코드를 복사합니다.

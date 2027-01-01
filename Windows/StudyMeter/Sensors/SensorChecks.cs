@@ -74,6 +74,16 @@ public static partial class SensorChecks
               !WindowProbe.SkipBranch("AvatarToolbarButton") && !WindowProbe.SkipBranch("EdgeAvatarToolbarButton"),
               "ignore bookmarks without skipping private profile indicators");
         Check(WindowProbe.ProfileHidden("Guest") && !WindowProbe.ProfileHidden("Guest lecture"), "guest profile");
+        foreach (string term in new[] { "Incognito", "게스트", "시크릿 모드", "Guest mode", "InPrivate" })
+        {
+            string lesson = term + " explained - Google Chrome";
+            Check(!WindowProbe.AmbiguousMode(lesson, lesson, true), "verified ordinary lesson");
+            Check(WindowProbe.AmbiguousMode(lesson, lesson, false), "no profile evidence");
+            Check(WindowProbe.AmbiguousMode(lesson, lesson + " (" + term + ")", true), "private root suffix");
+            Check(WindowProbe.AmbiguousMode("Course - Google Chrome (" + term + ")", "", true), "protected mode after browser");
+            Check(WindowProbe.AmbiguousMode("Course - " + term + " - Google Chrome", "", true), "protected mode before browser");
+        }
+        Check(WindowProbe.AmbiguousMode("Plain - Google Chrome", "시크릿 모드", true), "independent privacy label");
         var state = new DesktopPause();
         Check(!state.Suspended, "initially awake");
         state.Session(7);

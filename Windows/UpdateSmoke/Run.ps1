@@ -12,7 +12,7 @@ try {
     foreach ($suffix in @(1, 2, 3, 4)) {
         $output = Join-Path $root "v$suffix"
         $artifacts = Join-Path $root "build$suffix"
-        $version = if ($suffix -eq 1) { '2.2.0.6' } elseif ($suffix -eq 2) { '2.2.1.0' } elseif ($suffix -eq 3) { '2.2.2.0' } else { '2.2.3.0' }
+        $version = if ($suffix -eq 1) { '2.2.0.6' } elseif ($suffix -eq 2) { '2.2.1.0' } elseif ($suffix -eq 3) { '2.2.3.0' } else { '2.2.4.0' }
         dotnet publish $project --configuration Release -r $rid --self-contained true --artifacts-path $artifacts --output $output "-p:FileVersion=$version" "-p:AssemblyVersion=$version" "-p:Version=$version"
         if ($LASTEXITCODE -ne 0) { throw 'Could not build test applications.' }
     }
@@ -40,7 +40,7 @@ try {
             Start-Sleep -Milliseconds 200
         }
         Start-Sleep -Milliseconds 500
-        $expected = if ($mode -in 'success','stable') { '2.2.3.0' } else { '2.2.1.0' }
+        $expected = if ($mode -in 'success','stable') { '2.2.4.0' } else { '2.2.1.0' }
         if (-not (Test-Path -LiteralPath $result) -or [IO.File]::ReadAllText($result) -ne $expected) {
             $started = Test-Path -LiteralPath (Join-Path $folder 'failed-start.txt')
             $files = (Get-ChildItem -LiteralPath $folder -File -Recurse -Force).Name -join ', '

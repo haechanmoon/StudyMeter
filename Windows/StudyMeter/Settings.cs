@@ -105,7 +105,10 @@ internal sealed partial class Desk
     {
         BrowserIssue.None => "주소 인식 정상",
         BrowserIssue.Editing => "B1  주소창 대신 페이지 안을 클릭해 주세요.",
-        BrowserIssue.Privacy => "B2  일반 창인지 확인할 수 없어요.",
+        BrowserIssue.Privacy => "B2-P  프로필에서 시크릿 또는 게스트 표시를 감지했어요.",
+        BrowserIssue.CaptionUnavailable => "B2-W  창 제목을 읽지 못했어요. 브라우저를 다시 열어 주세요.",
+        BrowserIssue.AmbiguousCaption => "B2-T  창 제목으로 모드를 구분할 수 없어요. 새 일반 창에서 확인해 주세요.",
+        BrowserIssue.ToolbarPrivacy => "B2-U  도구 모음에서 일반 프로필을 확인할 수 없어요.",
         BrowserIssue.FullScreen => "B3  전체 화면을 종료해 주세요.",
         BrowserIssue.Missing => "B4  주소창을 찾지 못했어요.",
         BrowserIssue.Value => "B5  주소창의 값을 읽지 못했어요.",

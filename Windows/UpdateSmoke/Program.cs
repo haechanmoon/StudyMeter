@@ -44,8 +44,8 @@ internal sealed class OfflineFeed : HttpMessageHandler
             Environment.SetEnvironmentVariable("SM_SMOKE_SPKI", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
             var sample = WindowsAsset.Measure(payload);
             var other = new WindowsAsset(1, Convert.ToHexString(SHA256.HashData([1])));
-            string tag = Test.Mode == "bridge" ? "win-v2.2.1-beta.0" : "win-v2.2.3";
-            expected = new(Test.Mode == "bridge" ? "2.2.1.0" : "2.2.3.0", tag, Test.Cpu == "x64" ? sample : other,
+            string tag = Test.Mode == "bridge" ? "win-v2.2.1-beta.0" : "win-v2.2.4";
+            expected = new(Test.Mode == "bridge" ? "2.2.1.0" : "2.2.4.0", tag, Test.Cpu == "x64" ? sample : other,
                 Test.Cpu == "arm64" ? sample : other);
             var manifest = JsonSerializer.SerializeToUtf8Bytes(expected);
             var signature = key.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
@@ -89,7 +89,7 @@ internal static class Test
         var result = Path.Combine(DirectoryPath, "result.txt");
         if (args is ["--meter-updated", var id] && Guid.TryParseExact(id, "N", out _))
         {
-            if (Mode == "rollback" && Version == new Version(2, 2, 3, 0))
+            if (Mode == "rollback" && Version == new Version(2, 2, 4, 0))
             {
                 // Reproduce a startup failure after the old 5 s observation window.
                 await Task.Delay(5500);
@@ -102,7 +102,7 @@ internal static class Test
             File.WriteAllText(result, Version.ToString());
             return 0;
         }
-        if (args is not ["--test"] || Version != (Mode == "bridge" ? new Version(2, 2, 0, 6) : Mode == "stable" ? new Version(2, 2, 2, 0) : new Version(2, 2, 1, 0))) return 93;
+        if (args is not ["--test"] || Version != (Mode == "bridge" ? new Version(2, 2, 0, 6) : Mode == "stable" ? new Version(2, 2, 3, 0) : new Version(2, 2, 1, 0))) return 93;
         bool shutdown = false;
         string status = await Updater.CheckAsync(true, () => { shutdown = true; return Task.CompletedTask; });
         if (OfflineFeed.Count != 2 || shutdown != (Mode != "tamper"))

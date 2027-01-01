@@ -69,12 +69,12 @@ internal static class Program
             if (request == "GET /next HTTP/1.1") await Next.Task.WaitAsync(token);
             else if (request == "GET /first HTTP/1.1")
             {
-                body = $"<title>{Marker} A</title><script>fetch('/next').then(()=>location.href='http://review.localhost:{port}/second')</script>";
+                body = $"<title>{Marker} A Incognito explained</title><script>fetch('/next').then(()=>location.href='http://review.localhost:{port}/second')</script>";
                 Interlocked.Increment(ref pages);
             }
             else if (request == "GET /second HTTP/1.1")
             {
-                body = $"<title>{Marker} B</title>";
+                body = $"<title>{Marker} B &#44172;&#49828;&#53944; CSS</title>";
                 Interlocked.Increment(ref pages);
             }
             string text = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
@@ -103,6 +103,7 @@ internal static class Program
                 var page = await Task.Run(() => WindowProbe.ReadPage(front, limit.Token, rawOnly: passes == 1), token)
                     .WaitAsync(TimeSpan.FromSeconds(8), token);
                 if (page.Failed) denied++;
+                if (attempts is 1 or 4 or 9) Console.WriteLine($"Read {suffix}: {page.Issue}");
                 if (page.Domain != expected || page.Title != null || !WindowProbe.StillSame(front,page)) continue;
                 var app = WindowProbe.Name(browser.ProcessName.ToLowerInvariant());
                 var sample = new StudySample(app,page.Domain);
