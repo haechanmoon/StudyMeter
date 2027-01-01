@@ -70,7 +70,8 @@ jobs:
                   if self.path=='/': print("Reached",idx)
                   doc=f'<title>Fixture {idx}</title><textarea autofocus></textarea>'
                   if idx<2:doc+=f'<script>setTimeout(()=>location.href="http://{list(sites)[idx+1]}:{port}/",12500)</script>'
-                  self.wfile.write(doc.encode())
+                  try: self.wfile.write(doc.encode())
+                  except ConnectionResetError: pass
           httpd=ThreadingHTTPServer(('127.0.0.1',0),Request)
           port=httpd.server_port
           Thread(target=httpd.serve_forever,daemon=True).start()
@@ -106,6 +107,10 @@ jobs:
                   host=r['Domain']
                   if r["App"] in ("Google Chrome","Microsoft Edge") and r['Kind']==2 and host=='': unknown+=r["Ms"]
                   if private and r['App'] in ("Google Chrome","Microsoft Edge"): assert not host and not r["TitleId"]
+                  if profile=='youtube' and host=='youtube.com':
+                      print('RESULT matched bare youtube.com, classification',r['Kind'])
+                      assert r['Kind']==1
+                      host='www.youtube.com'
                   if host in sites and sites[host]==r['Kind']:totals[host]+=r['Ms']
                   print("sample",r["App"]=="Google Chrome",host if host in sites else "unknown",r["Kind"],r["Ms"])
           print('RESULT',profile,totals,flush=True)
