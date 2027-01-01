@@ -6,12 +6,16 @@ using Windows.Media.Control;
 
 namespace StudyMeter;
 
+internal enum BrowserIssue { None, Changed, Privacy, Missing, Limit, Editing, Value, Format, Access, Timeout, FullScreen }
+
 internal static class WindowProbe
 {
     internal readonly record struct Page(string Domain, string? Title = null, bool Failed = false)
     {
-        internal static Page NoAccess => new("", Failed: true);
-        internal static Page Unknown => new("");
+        internal BrowserIssue Issue { get; init; }
+        internal static Page NoAccess => new("", Failed: true) { Issue = BrowserIssue.Access };
+        internal static Page Blocked => new("") { Issue = BrowserIssue.Privacy };
+        internal static Page Unknown => new("") { Issue = BrowserIssue.Changed };
         internal long Stamp { get; init; }
         internal bool FullScreenGap { get; init; }
         public override string ToString() => Domain;
@@ -47,11 +51,16 @@ internal static class WindowProbe
 
     internal static bool PrivateCaption(string? label) => ConversationTitle.PrivateCaption(label);
 
-    static bool AddressBar(string id, string role, string name)
-        => id is "addressEditBox" or "OmniboxViewViews" || role is "OmniboxViewViews" ||
-           name is "주소 및 검색창" or "주소 및 검색 표시줄" or "주소 및 검색 창" or "주소 및 검색창, 검색주소창"
-             or "Address and search bar" or "Address and search field" or "Address bar and search"
-             or "Address bar" or "주소 표시줄" or "검색주소창" or "주소 및 검색" or "アドレス検索バー";
+    internal static bool AddressBar(string id, string role, string name, bool toolbar, bool location)
+    {
+        if (id is "addressEditBox" or "OmniboxViewViews" || role == "OmniboxViewViews") return true;
+        if (!toolbar) return false;
+        if (location && id is "view_1012" or "view_1017") return true;
+        return name.Trim() is "주소창 및 검색창" or "주소 표시줄 및 검색 창" or "주소 표시줄 및 검색창"
+            or "주소 및 검색창" or "주소 및 검색 표시줄" or "주소 및 검색 창" or "주소 및 검색창, 검색주소창"
+            or "Address and search bar" or "Address and search field" or "Address bar and search"
+            or "Address bar" or "주소 표시줄" or "검색주소창" or "주소 및 검색" or "アドレス検索バー";
+    }
 
     [StructLayout(LayoutKind.Sequential)] struct Bounds { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Bounds Screen, Work; public uint Flags; }
@@ -197,82 +206,132 @@ internal static class WindowProbe
     [DllImport("user32", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int GetWindowTextW(nint window, StringBuilder result, int length);
 
-    // Inspect only browser chrome. Do not walk the web document, collect field
-    // values from the page, read focused text, or inspect a background window.
-    // Always call from a worker thread so unresponsive UI providers cannot block WPF.
-    public static Page ReadPage(DesktopForeground front, CancellationToken cancel, bool rawOnly = false)
+    // Scan browser chrome only. Stop after the *whole* navigation toolbar, not
+    // at the omnibox: Chrome may signal a private window only on its avatar.
+    static (AutomationElement? Address, bool Hidden, bool Exhausted) FindBar(
+        AutomationElement root, DesktopForeground front, TreeWalker walker, int remaining, CancellationToken cancel)
     {
-        if (!front.IsCurrent || cancel.IsCancellationRequested) return Page.Unknown;
-        string caption = Caption(front.Window);
-        // An absent/truncated caption cannot be checked for private mode.
-        if (caption.Length == 0 || PrivateCaption(caption)) return Page.Unknown;
-        var root = AutomationElement.FromHandle(front.Window);
-        if (root == null || root.Current.ProcessId != front.Pid) return Page.NoAccess;
-        if (PrivateCaption(root.Current.Name)) return Page.Unknown;
-        var walker = TreeWalker.ControlViewWalker;
         AutomationElement? address = null;
-        int remaining = 360;
-        bool hidden = false;
-        void Inspect(AutomationElement parent, int depth, bool insideBar)
+        bool hidden = false, complete = false, profile = false;
+        void Inspect(AutomationElement parent, int depth, bool insideBar, bool location)
         {
             if (depth >= 16) return;
             for (var item = walker.GetFirstChild(parent); item != null; item = walker.GetNextSibling(item))
             {
-                if (hidden || --remaining < 0 || cancel.IsCancellationRequested || front != DesktopForeground.Current) return;
+                if (hidden || complete || --remaining < 0 || cancel.IsCancellationRequested || front != DesktopForeground.Current) return;
                 var info = item.Current;
                 var type = info.ControlType;
-                if (type == ControlType.Text && insideBar && PrivateCaption(info.Name))
-                {
-                    hidden = true;
-                    return;
-                }
                 if (type == ControlType.Document || type == ControlType.List || type == ControlType.Menu ||
                     type == ControlType.MenuBar || type == ControlType.TabItem || type == ControlType.Tab ||
-                    type == ControlType.Tree || type == ControlType.Text) continue;
-                if (type == ControlType.Edit || type == ControlType.ComboBox &&
-                    (info.AutomationId == "addressEditBox" || info.ClassName == "OmniboxViewViews"))
+                    type == ControlType.Tree || type == ControlType.Hyperlink) continue;
+                var role = info.ClassName;
+                if (SkipBranch(role)) continue;
+                if (type == ControlType.Text)
                 {
-                    if (info.IsPassword || info.IsOffscreen) continue;
-                    if ((insideBar || info.AutomationId == "addressEditBox" || info.ClassName == "OmniboxViewViews") &&
-                        AddressBar(info.AutomationId, info.ClassName, info.Name)) address = item;
+                    if (insideBar && PrivateCaption(info.Name)) hidden = true;
                     continue;
                 }
-                if (info.ClassName is "Chrome_RenderWidgetHostHWND" or "Chrome_RenderWidgetHostViewAura"
-                    or "RenderWidgetHostViewAura" or "WebView" or "BrowserViewContent") continue;
-                if (type == ControlType.Button || type == ControlType.ToolBar || type == ControlType.SplitButton)
-                    hidden = PrivateCaption(info.Name);
-                if (type == ControlType.Button || type == ControlType.SplitButton) continue;
-                Inspect(item, depth + 1, insideBar || type == ControlType.ToolBar);
+                bool toolbar = type == ControlType.ToolBar || role is "ToolbarView" or "EdgeToolbarView";
+                if (type == ControlType.Edit || type == ControlType.ComboBox)
+                {
+                    if (info.IsPassword || info.IsOffscreen) continue;
+                    if ((insideBar || info.AutomationId == "addressEditBox" || role == "OmniboxViewViews") &&
+                        AddressBar(info.AutomationId, role, info.Name, insideBar, location)) address = item;
+                    continue;
+                }
+                if (type == ControlType.Button || type == ControlType.SplitButton || toolbar)
+                {
+                    var label = info.Name;
+                    if (PrivateCaption(label) || ProfileHidden(label)) { hidden = true; return; }
+                    if (role is "AvatarToolbarButton" or "EdgeAvatarToolbarButton") profile = true;
+                    if (!toolbar) continue;
+                }
+                Inspect(item, depth + 1, insideBar || toolbar, location || role == "LocationBarView");
+                if (hidden || remaining < 0 || cancel.IsCancellationRequested || complete) return;
+                if (toolbar && profile && address != null && role is "ToolbarView" or "EdgeToolbarView")
+                {
+                    complete = true;
+                    return;
+                }
             }
         }
+        Inspect(root, 0, false, false);
+        return (address, hidden, remaining < 0);
+    }
 
-        if (!rawOnly) Inspect(root, 0, false);
-        if (hidden || cancel.IsCancellationRequested || !front.IsCurrent) return Page.Unknown;
-        if (address == null || remaining < 0)
-        {
-            // Some Chromium providers expose the omnibox only in the raw view.
-            // The same document/password/private-mode guards apply on both passes.
-            address = null;
-            remaining = 540;
-            walker = TreeWalker.RawViewWalker;
-            Inspect(root, 0, false);
-            if (hidden || cancel.IsCancellationRequested || !front.IsCurrent || PrivateCaption(root.Current.Name))
-                return Page.Unknown;
-        }
-        if (remaining < 0) return Page.NoAccess;
-        if (address is null)
-            return FullScreen(front.Window) && Caption(front.Window) == caption
-                ? Page.NoAccess with { Stamp = Stamp(caption), FullScreenGap = true }
-                : Page.NoAccess;
-        if (address.Current.HasKeyboardFocus || address.Current.IsPassword) return Page.Unknown;
-        if (!address.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) || raw is not ValuePattern value)
-            return Page.NoAccess;
-        var original = value.Current.Value;
+    internal static bool SkipBranch(string role) => role is
+        "BookmarkBarView" or "BookmarkButton" or "BookmarkFolderButton" or "SavedTabGroupBar" or
+        "ExtensionsToolbarContainer" or "ExtensionsToolbarButton" or "ExtensionActionView" or
+        "Chrome_RenderWidgetHostHWND" or "Chrome_RenderWidgetHostViewAura" or "RenderWidgetHostViewAura" or
+        "WebView" or "BrowserViewContent" or "MultiContentsView" or "SidebarContentsSplitView";
+
+    internal static bool ProfileHidden(string name) =>
+        name.Equals("Guest",StringComparison.OrdinalIgnoreCase) || name.StartsWith("Guest (",StringComparison.OrdinalIgnoreCase);
+
+    // Read only a positively identified, visible, unfocused omnibox. Never use
+    // the clipboard or the text of a document or the page's input controls.
+    static Func<string>? Reader(AutomationElement address)
+    {
+        if (address.TryGetCurrentPattern(ValuePattern.Pattern, out var raw) && raw is ValuePattern value)
+            return () => value.Current.Value;
+        if (address.Current.ControlType == ControlType.Edit &&
+            address.TryGetCurrentPattern(TextPattern.Pattern, out var alternate) && alternate is TextPattern text)
+            return () => text.DocumentRange.GetText(8193);
+        return null;
+    }
+
+    static bool Editing(AutomationElement address) =>
+        address.Current.IsPassword || address.Current.HasKeyboardFocus || address.Current.IsOffscreen;
+
+    static Page ReadBar(DesktopForeground front, AutomationElement root, string caption, CancellationToken cancel, bool raw)
+    {
+        var found = FindBar(root, front, raw ? TreeWalker.RawViewWalker : TreeWalker.ControlViewWalker, raw ? 540 : 360, cancel);
+        if (found.Hidden || PrivateCaption(root.Current.Name)) return Page.Blocked;
+        if (cancel.IsCancellationRequested || !front.IsCurrent) return Page.Unknown;
+        if (found.Exhausted) return Page.NoAccess with { Issue = BrowserIssue.Limit };
+        if (found.Address is not { } address) return Page.NoAccess with { Issue = BrowserIssue.Missing };
+        if (Editing(address)) return Page.Unknown with { Issue = BrowserIssue.Editing };
+        var read = Reader(address);
+        if (read == null) return Page.NoAccess with { Issue = BrowserIssue.Value };
+        var original = read();
+        if (string.IsNullOrWhiteSpace(original)) return Page.NoAccess with { Issue = BrowserIssue.Value };
         var result = Parse(original, caption, () =>
             TryFocusedDocument(front, root, AutomationElement.FocusedElement, cancel, out var document) ? document : null);
-        if (cancel.IsCancellationRequested || !front.IsCurrent || address.Current.HasKeyboardFocus ||
-            value.Current.Value != original || Caption(front.Window) != caption) return Page.Unknown;
-        return result.Domain.Length == 0 ? Page.Unknown : result with { Stamp = Stamp(caption) };
+        if (cancel.IsCancellationRequested || !front.IsCurrent || Editing(address) ||
+            read() != original || Caption(front.Window) != caption) return Page.Unknown;
+        return result.Domain.Length == 0 ? Page.Unknown with { Issue = BrowserIssue.Format } : result with { Stamp = Stamp(caption) };
+    }
+
+    public static Page ReadPage(DesktopForeground front, CancellationToken cancel, bool rawOnly = false)
+    {
+        if (!front.IsCurrent || cancel.IsCancellationRequested) return Page.Unknown;
+        string caption = Caption(front.Window);
+        if (caption.Length == 0 || PrivateCaption(caption)) return Page.Blocked;
+        var root = AutomationElement.FromHandle(front.Window);
+        if (root == null || root.Current.ProcessId != front.Pid) return Page.NoAccess;
+        if (PrivateCaption(root.Current.Name)) return Page.Blocked;
+        bool missing = true;
+        if (!rawOnly)
+        {
+            try
+            {
+                var first = ReadBar(front, root, caption, cancel, false);
+                if (!first.Failed) return first;
+                missing = first.Issue == BrowserIssue.Missing;
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException)
+            {
+                // A changing toolbar can invalidate a control-view element.
+                missing = false;
+            }
+        }
+        if (cancel.IsCancellationRequested || !front.IsCurrent || Caption(front.Window) != caption) return Page.Unknown;
+        root = AutomationElement.FromHandle(front.Window);
+        if (root == null || root.Current.ProcessId != front.Pid) return Page.NoAccess;
+        var second = ReadBar(front, root, caption, cancel, true);
+        return missing && second.Issue == BrowserIssue.Missing && front.IsCurrent && FullScreen(front.Window) && Caption(front.Window) == caption
+            ? second with { Stamp = Stamp(caption), FullScreenGap = true, Issue = BrowserIssue.FullScreen }
+            : second;
     }
 
     // Full URLs and the browser caption never enter the study ledger.

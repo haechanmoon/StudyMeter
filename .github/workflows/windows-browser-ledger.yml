@@ -10,15 +10,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [ko, bookmarks, busy, tabs, legacy]
+        profile: [bookmarks, incognito, guest, edge, inprivate]
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
-      - name: Verify published Windows x64 app
-        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Package browser fixture
         run: |
-          curl.exe -fsSL --retry 3 'https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.2/StudyMeter-Windows-x64.exe' -o meter.exe
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash meter.exe).Hash -ne '12b54490d63e66e24258b7b9313f886c0cf42b2f7045a11cfca8fbdbf48c6939') { throw 'Unexpected package' }
+          dotnet publish Windows/StudyMeter -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o app
+          Copy-Item app/StudyMeter.exe meter.exe
       - name: Check only synthetic history in a disposable hosted account
         shell: python
         env:
@@ -73,7 +78,11 @@ jobs:
           meter=sp.Popen([str(Path('meter.exe').absolute()),'--background'])
           time.sleep(4)
           chrome=Path(os.environ['PROGRAMFILES'])/'Google/Chrome/Application/chrome.exe'
+          edge=profile in ('edge','inprivate')
+          if edge: chrome=Path(os.environ['PROGRAMFILES(X86)'])/'Microsoft/Edge/Application/msedge.exe'
           extra=['--disable-features=UiaProvider'] if profile=='legacy' else []
+          private=profile in ('incognito','guest','inprivate')
+          if private: extra.append('--'+profile)
           if profile=='tabs': extra+=['about:blank']*18
           app=sp.Popen([str(chrome),'--user-data-dir='+str(temp),'--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--lang='+locale,'--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND','--window-size=960,700',f'http://study.localhost:{port}/',*extra])
           hits=0
@@ -87,10 +96,16 @@ jobs:
           time.sleep(5)
           print('Foreground',hits,'exit',meter.poll())
           totals={h:0 for h in sites}
+          unknown=0
           for f in (folder/'Days').glob('*.json'):
               for r in json.loads(f.read_bytes())['Rows']:
                   host=r['Domain']
+                  if r["App"] in ("Google Chrome","Microsoft Edge") and r['Kind']==2 and host=='': unknown+=r["Ms"]
+                  if private and r['App'] in ("Google Chrome","Microsoft Edge"): assert not host and not r["TitleId"]
                   if host in sites and sites[host]==r['Kind']:totals[host]+=r['Ms']
                   print("sample",r["App"]=="Google Chrome",host if host in sites else "unknown",r["Kind"],r["Ms"])
           print('RESULT',profile,totals,flush=True)
-          assert min(totals.values())>=5000
+          if private:
+              assert hits>=18 and unknown>10000 and sum(totals.values())==0
+          else:
+              assert min(totals.values())>=5000

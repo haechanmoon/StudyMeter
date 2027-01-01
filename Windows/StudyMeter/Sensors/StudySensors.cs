@@ -32,6 +32,8 @@ public sealed class StudySensors : IDisposable
     public Func<string, bool>? LectureSite { get; set; }
     public Func<string, bool>? AllowChatTitle { get; set; }
     public string? CameraStatus { get; private set; }
+    // Session-local diagnostics only. Never keep a URL, title, or a list of visits.
+    internal (string App, DateTimeOffset At, BrowserIssue Issue)? BrowserCheck { get; private set; }
     public DateTimeOffset? CameraCheckedAt { get; private set; }
     public string? Warning => cameraWarning ?? (browserErrors >= 3 ? "브라우저의 주소 표시줄을 확인할 수 없어요." : ocrWarning);
     public bool CameraEnabled
@@ -270,7 +272,12 @@ public sealed class StudySensors : IDisposable
             {
                 page = WindowProbe.Page.NoAccess;
                 lecture = false;
-                if (browser) { browserErrors++; continuity.Clear(); }
+                if (browser)
+                {
+                    browserErrors++;
+                    continuity.Clear();
+                    BrowserCheck = (app, DateTimeOffset.Now, BrowserIssue.Timeout);
+                }
                 Publish();
             }
             return;
@@ -315,6 +322,7 @@ public sealed class StudySensors : IDisposable
             read = await provider.WaitAsync(token);
             token.ThrowIfCancellationRequested();
         }
+        catch (OperationCanceledException) { read = WindowProbe.Page.NoAccess with { Issue = BrowserIssue.Timeout }; }
         catch (Exception) { read = WindowProbe.Page.NoAccess; }
         if (!Active(epoch, front)) return;
         if (id is "chrome" or "msedge")
@@ -347,6 +355,7 @@ public sealed class StudySensors : IDisposable
                 }
             }
             else if (gap) continuity.Clear();
+            BrowserCheck = (app, DateTimeOffset.Now, read.Issue);
             browserMisses = read.Domain.Length == 0 ? Math.Min(3, browserMisses + 1) : 0;
             sampleInterval = BrowserContinuity.Cadence(browserMisses);
         }

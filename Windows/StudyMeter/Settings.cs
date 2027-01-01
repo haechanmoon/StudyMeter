@@ -101,6 +101,21 @@ internal sealed partial class Desk
         if (welcome == 1) Draw();
     }
 
+    internal static string BrowserResult(BrowserIssue issue) => issue switch
+    {
+        BrowserIssue.None => "주소 인식 정상",
+        BrowserIssue.Editing => "B1  주소창 대신 페이지 안을 클릭해 주세요.",
+        BrowserIssue.Privacy => "B2  일반 창인지 확인할 수 없어요.",
+        BrowserIssue.FullScreen => "B3  전체 화면을 종료해 주세요.",
+        BrowserIssue.Missing => "B4  주소창을 찾지 못했어요.",
+        BrowserIssue.Value => "B5  주소창의 값을 읽지 못했어요.",
+        BrowserIssue.Format => "B6  웹 주소를 확인할 수 없어요.",
+        BrowserIssue.Access => "B7  브라우저 창에 접근하지 못했어요.",
+        BrowserIssue.Timeout => "B8  브라우저 응답이 늦어요.",
+        BrowserIssue.Limit => "B9  도구 모음을 확인하지 못했어요.",
+        _ => "B0  창이나 탭이 바뀌었어요."
+    };
+
     FrameworkElement SettingsView(Window host)
     {
         var intro = Pair(Txt("측정 설정", 17, true), SettingAction("완료", host.Close));
@@ -109,6 +124,10 @@ internal sealed partial class Desk
         var rooms = Pair(SettingTitle("\uE716", "스터디방"),
             SettingAction("닉네임과 공부 시작 알림", RoomPreferences));
         var sites = Pair(SettingTitle("\uE774", "Chrome 및 Edge 사이트"), SettingAction("사이트 관리", Sites));
+        var last = sensors?.BrowserCheck;
+        var status = last is { } probe && DateTimeOffset.Now - probe.At < TimeSpan.FromMinutes(5)
+            ? Place(SettingNote($"{probe.App}  {probe.At:HH:mm:ss}   {BrowserResult(probe.Issue)}"), 0, 6)
+            : null;
         var updates = Check("자동 업데이트", prefs.AutoUpdate, value => { prefs.AutoUpdate = value; Save(); });
         var check = SettingAction("업데이트 확인", () => { host.Close(); if (!demo) _ = Update(true); });
         var version = typeof(Desk).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
@@ -116,7 +135,7 @@ internal sealed partial class Desk
         var about = Pair(Txt("StudyMeter  " + version, 12.5, false, Muted),
             Link("시작 안내", () => { host.Close(); ShowWelcome(); }));
         return Box(Col(Place(intro, 24, 18, 24, 18), Rule(0),
-            Place(Col(startup, startupIssue, Rule(14), rooms, Rule(14), sites,
+            Place(Col(startup, startupIssue, Rule(14), rooms, Rule(14), sites, status,
                 Place(SettingNote("맨 앞에 열린 탭만 확인해요. 시크릿 창이나 주소를 읽을 수 없는 탭은 미분류로 남아요."), 0, 6),
                 Place(SettingNote("ChatGPT 대화 제목은 이 PC에만 저장해요."), 0, 3),
                 Rule(14), OcrOptions(), Rule(14), CameraOptions(host), Rule(14), Pair(updates, check),

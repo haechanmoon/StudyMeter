@@ -60,6 +60,7 @@ public static class UpdaterChecks
                 Check(verified.Download("x64").AbsolutePath.EndsWith($"/{build.Tag}/StudyMeter-Windows-x64.exe"));
             }
             Check((stable with { Version = "2.2.2.0", Tag = "win-v2.2.2" }).NewerThan(new Version(2,2,1,0)));
+            Check((stable with { Version = "2.2.3.0", Tag = "win-v2.2.3" }).NewerThan(new Version(2,2,2,0)));
             Reject(() => (stable with { Version = "2.2.2.0", Tag = "win-v2.2.2-beta.0" }).Download("x64"));
             Reject(() => (stable with { Version = "2.2.1.1" }).Download("x64"));
             Reject(() => (stable with { Tag = "win-v2.2.2" }).Download("x64"));

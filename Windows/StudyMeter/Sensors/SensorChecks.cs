@@ -63,6 +63,17 @@ public static partial class SensorChecks
         }
         Check(BrowserContinuity.Cadence(1) == 400 && BrowserContinuity.Cadence(2) == 900 &&
               BrowserContinuity.Cadence(3) == 2000 && BrowserContinuity.Cadence(0) == 2000, "bounded recheck");
+        foreach (var label in new[] { "주소창 및 검색창", "주소 표시줄 및 검색 창", "Address and search bar" })
+        {
+            Check(WindowProbe.AddressBar("", "", label, true, false), "localized toolbar without a class");
+            Check(!WindowProbe.AddressBar("", "", label, false, false), "untrusted page label");
+        }
+        Check(WindowProbe.AddressBar("view_1012", "", "", true, true) &&
+              !WindowProbe.AddressBar("view_1012", "", "", true, false), "scoped Chrome location container");
+        Check(WindowProbe.SkipBranch("BookmarkBarView") && WindowProbe.SkipBranch("BookmarkButton") &&
+              !WindowProbe.SkipBranch("AvatarToolbarButton") && !WindowProbe.SkipBranch("EdgeAvatarToolbarButton"),
+              "ignore bookmarks without skipping private profile indicators");
+        Check(WindowProbe.ProfileHidden("Guest") && !WindowProbe.ProfileHidden("Guest lecture"), "guest profile");
         var state = new DesktopPause();
         Check(!state.Suspended, "initially awake");
         state.Session(7);
