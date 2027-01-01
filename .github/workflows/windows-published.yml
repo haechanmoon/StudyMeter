@@ -12,12 +12,12 @@ jobs:
         include:
           - runner: windows-2025
             arch: x64
-            digest: 39b7d8a713674b2f83b3b3dd6ac9752343f5aae4a1621f1105abb5f368299c90
-            setup: b7faacf2a49a73627cd7b231ef4f6d8e08412ae0521e597a88ca8f7bc3140022
+            digest: d43451469795a18d18f0a3f29f531df1fec60d84dabb1be9ecfe686bfe3854fd
+            setup: 40dfa108950e6d3a5710e6580584459ba4c7788ef334ef23b91cf72fed0a5e58
           - runner: windows-11-arm
             arch: arm64
-            digest: 02c11b97c54512ffbdcc462069ceafdf30d570dc4ca999491e6f53317d082820
-            setup: d4442e64858b7e391c276df7c0be9345aaf4985940952bc6d6ec2cc083257688
+            digest: 1fda799349f7e9a1a17ae6b40b8e23510baef8a2d4064c84ff0acbda7c6ad997
+            setup: bd52f1425f27949225be79276e23b15342e90ba78a93d4f54c4c3cc68ec386b1
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
@@ -25,12 +25,12 @@ jobs:
         shell: pwsh
         run: |
           $name = "StudyMeter-Windows-${{ matrix.arch }}.exe"
-          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.3"
+          $base = "https://github.com/haechanmoon/StudyMeter/releases/download/win-v2.2.4"
           $setup = "StudyMeter-Setup-${{ matrix.arch }}.exe"
           $files = @{
             $setup = '${{ matrix.setup }}'
-            'windows.json' = '1c3fa535f3be9a14886f23e3fd66fb8e8f4eb1d2927e8a09b619aff4771b9ae2'
-            'SHA256SUMS.txt' = 'd92fa46c35b98e5033bd4054358f55a913fa5a11b56bb4ac3b8a1a7a1575b191'
+            'windows.json' = '9ab620db90f6d7c14568ed6a926a14ef34d5595f480def68d77e266da048d2e6'
+            'SHA256SUMS.txt' = '8702e36cc8ef0c13261263dc6cd2b0f4e6686034c626148a4422c58625f06594'
           }
           foreach ($file in $files.Keys) {
             curl.exe -fsSL --retry 3 --proto "=https" --proto-redir "=https" "$base/$file" -o "$file"
