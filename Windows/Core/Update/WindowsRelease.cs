@@ -22,7 +22,7 @@ public sealed record WindowsAsset(long Size, string Sha256)
 
 public sealed record WindowsRelease(string Version, string Tag, WindowsAsset X64, WindowsAsset Arm64)
 {
-    public const string Feed = "https://github.com/haechanmoon/StudyMeter/releases/download/windows-beta/windows.json";
+    public const string Feed = "https://github.com/haechanmoon/StudyMeter/releases/download/windows-stable/windows.json";
     public const int MaxFeedBytes = 16384;
 
     private sealed record Envelope(string Manifest, string Signature);
@@ -62,9 +62,18 @@ public sealed record WindowsRelease(string Version, string Tag, WindowsAsset X64
         if (!System.Version.TryParse(Version, out var parsed) || parsed.Revision < 0 ||
             parsed.ToString(4) != Version || parsed.Major > 65535 || parsed.Minor > 65535 ||
             parsed.Build > 65535 || parsed.Revision > 65535 ||
-            Tag != $"win-v{parsed.ToString(3)}-beta.{parsed.Revision}" ||
+            !MatchesReleaseTag(parsed) ||
             !Valid(X64) || !Valid(Arm64) || X64.Sha256 == Arm64.Sha256)
             throw new InvalidDataException("Invalid StudyMeter Windows release.");
+    }
+
+    private bool MatchesReleaseTag(Version parsed)
+    {
+        // The update helper in the new executable revalidates the original
+        // manifest. 2.2.1.0 is also served under the old clients' required tag.
+        if (parsed <= new Version(2, 2, 1, 0) && Tag == $"win-v{parsed.ToString(3)}-beta.{parsed.Revision}")
+            return true;
+        return parsed.Revision == 0 && parsed >= new Version(2, 2, 1, 0) && Tag == $"win-v{parsed.ToString(3)}";
     }
 
     public static WindowsRelease Verify(byte[] bytes, string publicSpki)

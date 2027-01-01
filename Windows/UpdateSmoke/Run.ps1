@@ -12,11 +12,12 @@ try {
     foreach ($suffix in @(1, 2)) {
         $output = Join-Path $root "v$suffix"
         $artifacts = Join-Path $root "build$suffix"
-        dotnet publish $project --configuration Release -r $rid --self-contained true --artifacts-path $artifacts --output $output "-p:FileVersion=2.2.0.$suffix" "-p:AssemblyVersion=2.2.0.$suffix" "-p:Version=2.2.0-beta.$suffix"
+        $version = if ($suffix -eq 1) { '2.2.0.6' } else { '2.2.1.0' }
+        dotnet publish $project --configuration Release -r $rid --self-contained true --artifacts-path $artifacts --output $output "-p:FileVersion=$version" "-p:AssemblyVersion=$version" "-p:Version=$version"
         if ($LASTEXITCODE -ne 0) { throw 'Could not build test applications.' }
     }
 
-    foreach ($mode in @('tamper', 'success', 'rollback')) {
+    foreach ($mode in @('tamper', 'success', 'bridge', 'rollback')) {
         $folder = Join-Path $root $mode
         $null = New-Item -ItemType Directory -Path $folder
         $target = Join-Path $folder 'StudyMeter.exe'
@@ -37,13 +38,13 @@ try {
             Start-Sleep -Milliseconds 200
         }
         Start-Sleep -Milliseconds 500
-        $expected = if ($mode -eq 'success') { '2.2.0.2' } else { '2.2.0.1' }
+        $expected = if ($mode -in 'success','bridge') { '2.2.1.0' } else { '2.2.0.6' }
         if (-not (Test-Path -LiteralPath $result) -or [IO.File]::ReadAllText($result) -ne $expected) {
             $started = Test-Path -LiteralPath (Join-Path $folder 'failed-start.txt')
             $files = (Get-ChildItem -LiteralPath $folder -File -Recurse -Force).Name -join ', '
             throw "Expected a running $expected in $mode. Failure marker: $started. Fixture files: $files"
         }
-        $reference = if ($mode -eq 'success') { 'v2/StudyMeter.exe' } else { 'v1/StudyMeter.exe' }
+        $reference = if ($mode -in 'success','bridge') { 'v2/StudyMeter.exe' } else { 'v1/StudyMeter.exe' }
         if ((Get-FileHash $target).Hash -ne (Get-FileHash (Join-Path $root $reference)).Hash) {
             throw "Unexpected executable after $mode."
         }

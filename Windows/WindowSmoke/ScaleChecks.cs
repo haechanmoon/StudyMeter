@@ -75,6 +75,14 @@ internal sealed partial class Desk
                     foreach (var b in nodes.OfType<Button>().Where(b=>targets.Contains(AutomationProperties.GetName(b))))
                     {
                         var bounds = Bounds(b);
+                        if (AutomationProperties.GetName(b) == "측정 시작" && b.Content is Border pill)
+                        {
+                            var fill = Bounds(pill);
+                            var inset = Math.Round(scale) / scale;
+                            Assert(Math.Abs(fill.Top - bounds.Top - inset) < .01 &&
+                                   Math.Abs(bounds.Bottom - fill.Bottom - inset) < .01,
+                                   $"asymmetric focus inset {bounds} {fill}");
+                        }
                         var centre = new Point(bounds.X + bounds.Width/2, bounds.Y + bounds.Height/2);
                         var visual = VisualTreeHelper.HitTest(host,centre)?.VisualHit;
                         Assert(Fits(bounds) && (visual==b || visual is Visual v && b.IsAncestorOf(v)),

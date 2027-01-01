@@ -47,6 +47,22 @@ public static class UpdaterChecks
             Check(release.NewerThan(new Version(2, 2, 0, 1)));
             Check(!release.NewerThan(new Version(2, 2, 0, 2)));
             Check(!release.NewerThan(new Version(2, 2, 1, 0)));
+            var stable = release with { Version = "2.2.1.0", Tag = "win-v2.2.1" };
+            var bridge = stable with { Tag = "win-v2.2.1-beta.0" };
+            Check(WindowsRelease.Feed.EndsWith("/windows-stable/windows.json", StringComparison.Ordinal));
+            foreach (var build in new[] { bridge, stable })
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(build);
+                var signed = Pack(bytes, key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss));
+                var verified = WindowsRelease.Verify(signed, spki);
+                for (int beta = 1; beta <= 6; beta++) Check(verified.NewerThan(new Version(2,2,0,beta)));
+                Check(!verified.NewerThan(new Version(2,2,1,0)));
+                Check(verified.Download("x64").AbsolutePath.EndsWith($"/{build.Tag}/StudyMeter-Windows-x64.exe"));
+            }
+            Check((stable with { Version = "2.2.2.0", Tag = "win-v2.2.2" }).NewerThan(new Version(2,2,1,0)));
+            Reject(() => (stable with { Version = "2.2.2.0", Tag = "win-v2.2.2-beta.0" }).Download("x64"));
+            Reject(() => (stable with { Version = "2.2.1.1" }).Download("x64"));
+            Reject(() => (stable with { Tag = "win-v2.2.2" }).Download("x64"));
             Reject(() => release.Download("../arm64"));
             Reject(() => release.VerifyFile(x64, "arm64"));
             Reject(() => release.VerifyFile(arm64, "x64"));

@@ -180,7 +180,7 @@ internal static class UI
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
          <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
            <Grid>
-            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             <Border Name="shade" Margin="0" CornerRadius="6" IsHitTestVisible="False"/>
            </Grid>
          </Border>
@@ -203,7 +203,8 @@ internal static class UI
             Cursor = Cursors.Hand,
             Template = ButtonSkin,
             Padding = new(pad, 0, pad, 0),
-            HorizontalContentAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Center
+            HorizontalContentAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         b.Click += (_, _) => action();
         if (label != "") { AutomationProperties.SetName(b, label); b.ToolTip = label; }
@@ -213,9 +214,14 @@ internal static class UI
     public static Button Cmd(string text, Action action, bool primary = true, string glyph = "", double height = 36)
     {
         var c = primary ? Brushes.White : Ink;
-        var body = Box(Row(glyph == "" ? null : Place(Sym(glyph, 13, c), 0, 0, 6), Txt(text, 14, true, c)), primary ? Strong : Quiet, height / 2);
-        body.Padding = new(17, 0, 17, 0); body.Height = height - 2;
-        return Btn(body, action, text, null, height, 0);
+        var label = Center(Row(glyph == "" ? null : Place(Sym(glyph, 13, c), 0, 0, 6), Txt(text, 14, true, c)));
+        var body = Box(label, primary ? Strong : Quiet, height / 2);
+        body.Padding = new(17, 0, 17, 0);
+        // Use the space left after the template's focus border is rounded to
+        // device pixels. Subtracting two DIPs clips the lower arc at 150%.
+        var button = Btn(body, action, text, null, height, 0);
+        button.VerticalContentAlignment = VerticalAlignment.Stretch;
+        return button;
     }
     public static Button IconBtn(string icon, string name, Action act, double size = 15) => Btn(Sym(icon, size, Muted), act, name, null, 30, 5);
     public static FrameworkElement Meter(double fraction, Brush? ink = null, double h = 4)
