@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Prepare a local silent video in the isolated probe fixture
+      - name: Prepare a local WebM clip with an audio track in the isolated probe fixture
         shell: python
         run: |
           from pathlib import Path
@@ -29,14 +29,22 @@ jobs:
                           <video id=v autoplay loop></video><canvas id=c width=480 height=320></canvas>
                           <script>
                           const stream=c.captureStream(24);
+                          const audio=new AudioContext(), tone=audio.createOscillator(), gain=audio.createGain();
+                          const output=audio.createMediaStreamDestination();
+                          gain.gain.value=0.01;
+                          tone.connect(gain).connect(output); tone.start(); audio.resume();
+                          stream.addTrack(output.stream.getAudioTracks()[0]);
+                          navigator.mediaSession.metadata=new MediaMetadata({title:"StudyMeter fixture"});
+                          navigator.mediaSession.setActionHandler('play',()=>v.play());
+                          navigator.mediaSession.setActionHandler('pause',()=>v.pause());
                           const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
                           const ctx=c.getContext('2d');
                           let n=0;
                           setInterval(()=>{ctx.fillStyle=(n++%2?'#002244':'#113355');ctx.fillRect(0,0,480,320)},80);
                           recorder.ondataavailable=e=>{v.src=URL.createObjectURL(e.data);v.play()};
-                          v.onplaying=()=>fetch('/playing');
+                          v.onplaying=()=>{navigator.mediaSession.playbackState='playing';fetch('/playing')};
                           recorder.start();
-                          setTimeout(()=>recorder.stop(),1500);
+                          setTimeout(()=>recorder.stop(),7100);
                           </script>
                           """;
           ''' + s[b:]
@@ -55,12 +63,17 @@ jobs:
                           bool signal=false;
                           try { signal=await WindowProbe.LecturePlayingAsync(browser.ProcessName.ToLowerInvariant(),budget.Token).WaitAsync(budget.Token); }
                           catch (Exception ex) {Console.WriteLine("CHECK session "+ex.GetType().Name);}
-                          Console.WriteLine($"CHECK stamp={page.Stamp!=0} foreground={front.InForeground} visible={page.Domain=="study.localhost"} hidden={page.FullScreenGap} same={WindowProbe.StillSame(front,page)} signal={signal}");
+                          var sessions=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                          foreach(var entry in sessions.GetSessions())
+                              Console.WriteLine($"CHECK match={WindowProbe.BrowserSession(entry.SourceAppUserModelId,browser.ProcessName.ToLowerInvariant())} status={entry.GetPlaybackInfo().PlaybackStatus} type={entry.GetPlaybackInfo().PlaybackType}");
+                          Console.WriteLine($"CHECK full={WindowProbe.FullScreen(front.Window)} stamp={page.Stamp!=0} foreground={front.InForeground} visible={page.Domain=="study.localhost"} hidden={page.FullScreenGap} same={WindowProbe.StillSame(front,page)} signal={signal}");
                           if (page.Domain.Length!=0 && page.Domain!="study.localhost") return 4;
                       }
                       return 0;
           ''' + s[b:]
           p.write_text(s)
+          w=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
+          w.write_text(w.read_text().replace('static bool FullScreen(nint window)', 'public static bool FullScreen(nint window)'))
       - name: Isolated Chrome playback
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
