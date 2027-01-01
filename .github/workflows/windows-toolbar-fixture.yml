@@ -1,0 +1,37 @@
+name: Identify the browser toolbar in a disposable profile
+on:
+  push:
+    branches: [windows]
+    paths: ['.github/workflows/windows-toolbar-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - shell: python
+        run: |
+          from pathlib import Path
+          a=Path('Windows/ProbeSmoke/Program.cs')
+          s=a.read_text().replace('"--window-size=960,700"', '"--lang=ko","--window-size=960,700"')
+          a.write_text(s,encoding='utf-8')
+          p=Path('Windows/StudyMeter/Sensors/WindowProbe.cs')
+          s=p.read_text().replace('var type = info.ControlType;', '''var type = info.ControlType;
+                          if(!rawOnly && type!=ControlType.Document && type!=ControlType.Text)
+                              Console.WriteLine($"TRACE {depth} {type.ProgrammaticName} {info.ClassName} {info.AutomationId} {info.IsOffscreen} {((type==ControlType.Edit || type==ControlType.ToolBar)?info.Name:"")}");''')
+          p.write_text(s,encoding='utf-8')
+      - name: Chrome and Edge
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          foreach ($browser in @('chrome','msedge')) {
+            dotnet run --project Windows/ProbeSmoke -c Release -- $browser | Tee-Object "$browser.log" | Where-Object { $_ -notmatch '^TRACE ' }
+            Get-Content "$browser.log" | Where-Object { $_ -match '^TRACE ' } | Select-Object -Unique -First 70
+          }
